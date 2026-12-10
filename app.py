@@ -746,8 +746,9 @@ if nav == 'Dinamización':
     if section == 'Panel general':
         st.subheader('Tu programación')
         n_events = len(din_events)
+        # Normalizar las fechas a datetime64 y comparar con Timestamp (no con date).
         event_dates = pd.to_datetime(din_events['fecha'], errors='coerce')
-        n_soon = int((event_dates.notna() & (event_dates >= pd.Timestamp(today))).sum()) if n_events else 0
+        n_soon = int(event_dates.ge(pd.Timestamp(today)).fillna(False).sum()) if n_events else 0
         n_signup = int(din_signup['n'].sum()) if len(din_signup) else 0
         n_budget = float(din_budget['total'].fillna(0).sum()) if len(din_budget) else 0.0
         c1,c2,c3 = st.columns(3)
