@@ -7,10 +7,12 @@ import io
 import os
 import re
 import smtplib
+import unicodedata
 from datetime import date, datetime
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import plotly.express as px
@@ -29,7 +31,7 @@ DEFAULT_SHEET = "MATRIZ Evaluación"
 LOCAL_SQLITE = f"sqlite:///{APP_DIR / 'evaluacion.db'}"
 
 BASE_COLUMNS = [
-    "Ámbito", "Título", "Tipo", "Estado", "Medida", "Agente promotor",
+    "Ámbito", "Título", "Tipo", "Estado", "Medida", "Preasignación",
     "Descripción", "Personas destinatarias", "Temporalidad", "Indicadores", "Recursos",
 ]
 
@@ -38,6 +40,7 @@ CONTACT_COLUMNS = [
 ]
 
 STATUS_OPTIONS = ["Sin evaluar", "Iniciado", "Completado", "No procede"]
+ACTION_STATUS_OPTIONS = ["No iniciada", "Iniciada", "Completada", "No procede"]
 INDICATOR_OPTIONS = ["Sin evaluar", "Parcial", "Cumplido", "No procede"]
 PRIORITY_OPTIONS = ["Baja", "Media", "Alta", "Crítica"]
 TASK_STATUS_OPTIONS = ["No iniciado", "En curso", "Completado", "Descartado"]
@@ -99,12 +102,6 @@ PROFILE_CONFIG = {
     "Dirección": {
         "secret": "PASSWORD_DIRECCION",
         "default_password": "Direccion2026!",
-        "role": "perfil",
-        "scope": None,
-    },
-    "Evaluación": {
-        "secret": "PASSWORD_EVALUACION",
-        "default_password": "Evaluacion2026!",
         "role": "perfil",
         "scope": None,
     },
@@ -307,12 +304,121 @@ def apply_brand_theme() -> None:
             text-decoration: underline;
         }}
 
-        /* Dataframes: blancos y legibles. */
-        div[data-testid="stDataFrame"] {{
+        /* Forzar interfaz clara también cuando el móvil/navegador usa modo oscuro. */
+        html, body, [data-testid="stAppViewContainer"], .stApp {{
+            color-scheme: light !important;
+            background-color: var(--brand-white) !important;
+        }}
+
+        /* Contenedores generales, formularios y bloques: nunca fondo negro. */
+        [data-testid="stVerticalBlockBorderWrapper"],
+        [data-testid="stForm"],
+        [data-testid="stFileUploader"],
+        [data-testid="stFileUploaderDropzone"],
+        [data-testid="stExpander"],
+        [data-testid="stDataFrame"],
+        [data-testid="stDataEditor"] {{
+            background-color: var(--brand-white) !important;
+            color: var(--brand-navy) !important;
+        }}
+
+        /* Popovers (Ayuda, Eliminar persona, etc.): fondo claro corporativo. */
+        div[data-baseweb="popover"],
+        div[data-baseweb="popover"] > div,
+        [data-baseweb="popover"] [role="dialog"],
+        [data-baseweb="popover"] > div > div {{
+            background-color: #F4FAFC !important;
+            color: #111827 !important;
+        }}
+
+        div[data-baseweb="popover"] p,
+        div[data-baseweb="popover"] span,
+        div[data-baseweb="popover"] label,
+        div[data-baseweb="popover"] div,
+        div[data-baseweb="popover"] a {{
+            color: #111827 !important;
+        }}
+
+        /* Inputs, selects y textareas: blanco + texto oscuro, incluidos los deshabilitados. */
+        input, textarea,
+        [data-baseweb="input"] > div,
+        [data-baseweb="textarea"] > div,
+        [data-baseweb="select"] > div {{
+            background-color: var(--brand-white) !important;
+            color: #111827 !important;
+            -webkit-text-fill-color: #111827 !important;
+        }}
+
+        input:disabled, textarea:disabled,
+        [data-baseweb="input"] input:disabled {{
+            background-color: var(--brand-white) !important;
+            color: #111827 !important;
+            -webkit-text-fill-color: #111827 !important;
+            opacity: 1 !important;
+        }}
+
+        /* File uploader / repositorio documental. */
+        [data-testid="stFileUploaderDropzone"] {{
+            border: 1px dashed rgba(28,48,84,.28) !important;
+            border-radius: .75rem !important;
+        }}
+        [data-testid="stFileUploaderDropzone"] *,
+        [data-testid="stFileUploader"] * {{
+            color: #111827 !important;
+        }}
+        [data-testid="stFileUploaderDropzone"] button {{
+            background: #EAF6FA !important;
+            color: #111827 !important;
+            border-color: rgba(28,48,84,.20) !important;
+        }}
+        [data-testid="stFileUploaderDropzone"] button * {{
+            color: #111827 !important;
+        }}
+
+        /* Dataframes y editores: blanco y legible también en móvil. */
+        div[data-testid="stDataFrame"],
+        div[data-testid="stDataEditor"] {{
             border: 1px solid var(--brand-line);
             border-radius: 0.75rem;
-            background: var(--brand-white);
+            background: var(--brand-white) !important;
             box-shadow: 0 1px 8px rgba(28, 48, 84, 0.035);
+            --gdg-bg-cell: #FFFFFF;
+            --gdg-bg-cell-medium: #F7F9FC;
+            --gdg-bg-header: #EAF6FA;
+            --gdg-text-dark: #111827;
+            --gdg-text-medium: #1C3054;
+            --gdg-border-color: rgba(28,48,84,.14);
+        }}
+        div[data-testid="stDataFrame"] *,
+        div[data-testid="stDataEditor"] * {{
+            color: #111827 !important;
+        }}
+
+        /* Tablas HTML estándar. */
+        table, thead, tbody, tr, th, td {{
+            background-color: var(--brand-white) !important;
+            color: #111827 !important;
+        }}
+        th {{
+            background-color: #EAF6FA !important;
+        }}
+
+        /* Ajustes específicos para pantallas pequeñas. */
+        @media (max-width: 768px) {{
+            .main .block-container {{
+                padding-left: .75rem !important;
+                padding-right: .75rem !important;
+            }}
+            div[data-testid="stHorizontalBlock"] {{
+                gap: .55rem !important;
+            }}
+            [data-testid="stDataFrame"], [data-testid="stDataEditor"] {{
+                background: #FFFFFF !important;
+            }}
+            [data-testid="stFileUploader"],
+            [data-testid="stFileUploaderDropzone"] {{
+                background: #FFFFFF !important;
+            }}
         }}
 
 
@@ -350,6 +456,145 @@ def apply_brand_theme() -> None:
             line-height: 1.35;
         }}
 
+        .st-key-action_selector_panel {{
+            background: linear-gradient(135deg, rgba(28, 48, 84, 0.97), rgba(50, 164, 207, 0.88));
+            border-left: 8px solid var(--brand-gold);
+            border-radius: 1rem;
+            padding: 1rem 1.15rem 1.15rem 1.15rem;
+            margin: 0.25rem 0 1rem 0;
+            box-shadow: 0 4px 16px rgba(28, 48, 84, 0.13);
+        }}
+        .st-key-action_selector_panel label p,
+        .st-key-action_selector_panel [data-testid="stCaptionContainer"] p {{
+            color: white !important;
+        }}
+        /* Diseño fluido: ningún widget de la ficha debe ensanchar el viewport. */
+        html, body, #root, .stApp, [data-testid="stAppViewContainer"],
+        [data-testid="stMain"], [data-testid="stMainBlockContainer"],
+        .main .block-container {{
+            max-width: 100% !important;
+            min-width: 0 !important;
+            box-sizing: border-box !important;
+        }}
+        .main .block-container {{
+            width: 100% !important;
+            padding-left: clamp(.65rem, 2vw, 1.7rem) !important;
+            padding-right: clamp(.65rem, 2vw, 1.7rem) !important;
+        }}
+        .st-key-activity_fields_compact,
+        .st-key-tracking_evaluation_panel,
+        .st-key-action_selector_panel {{
+            min-width: 0 !important;
+            max-width: 100% !important;
+            box-sizing: border-box !important;
+        }}
+        .st-key-activity_fields_compact [data-testid="stHorizontalBlock"],
+        .st-key-tracking_evaluation_panel [data-testid="stHorizontalBlock"] {{
+            width: 100% !important;
+            max-width: 100% !important;
+            min-width: 0 !important;
+        }}
+        .st-key-activity_fields_compact [data-testid="column"],
+        .st-key-tracking_evaluation_panel [data-testid="column"] {{
+            min-width: 0 !important;
+            max-width: 100% !important;
+        }}
+        .st-key-activity_fields_compact [data-testid="stSelectbox"],
+        .st-key-activity_fields_compact [data-testid="stTextInput"],
+        .st-key-activity_fields_compact [data-testid="stTextArea"],
+        .st-key-tracking_evaluation_panel [data-testid="stSelectbox"],
+        .st-key-tracking_evaluation_panel [data-testid="stTextInput"],
+        .st-key-tracking_evaluation_panel [data-testid="stTextArea"],
+        .st-key-tracking_evaluation_panel [data-testid="stDateInput"],
+        .st-key-action_selector_panel [data-testid="stSelectbox"],
+        .st-key-activity_fields_compact [data-baseweb="select"],
+        .st-key-tracking_evaluation_panel [data-baseweb="select"] {{
+            width: 100% !important;
+            max-width: 100% !important;
+            min-width: 0 !important;
+        }}
+        .st-key-activity_fields_compact [data-baseweb="select"] > div,
+        .st-key-tracking_evaluation_panel [data-baseweb="select"] > div,
+        .st-key-action_selector_panel [data-baseweb="select"] > div {{
+            min-width: 0 !important;
+            max-width: 100% !important;
+        }}
+        .st-key-activity_fields_compact [data-baseweb="select"] [data-testid="stMarkdownContainer"],
+        .st-key-activity_fields_compact [data-baseweb="select"] span,
+        .st-key-tracking_evaluation_panel [data-baseweb="select"] span,
+        .st-key-action_selector_panel [data-baseweb="select"] span {{
+            overflow: hidden !important;
+            text-overflow: ellipsis !important;
+            white-space: nowrap !important;
+            min-width: 0 !important;
+        }}
+        .st-key-activity_fields_compact input,
+        .st-key-activity_fields_compact textarea,
+        .st-key-tracking_evaluation_panel input,
+        .st-key-tracking_evaluation_panel textarea {{
+            min-width: 0 !important;
+            max-width: 100% !important;
+            box-sizing: border-box !important;
+        }}
+        /* Pantallas estrechas: una sola columna para evitar scroll lateral. */
+        @media (max-width: 850px) {{
+            .st-key-activity_fields_compact [data-testid="stHorizontalBlock"],
+            .st-key-tracking_evaluation_panel [data-testid="stHorizontalBlock"] {{
+                display: flex !important;
+                flex-direction: column !important;
+                align-items: stretch !important;
+                gap: .65rem !important;
+            }}
+            .st-key-activity_fields_compact [data-testid="stHorizontalBlock"] > [data-testid="column"],
+            .st-key-tracking_evaluation_panel [data-testid="stHorizontalBlock"] > [data-testid="column"] {{
+                width: 100% !important;
+                flex: 0 0 100% !important;
+            }}
+            .st-key-activity_fields_compact,
+            .st-key-tracking_evaluation_panel {{
+                padding: .75rem !important;
+            }}
+        }}
+        @media (max-width: 520px) {{
+            .main .block-container {{
+                padding-left: .5rem !important;
+                padding-right: .5rem !important;
+            }}
+            .st-key-action_selector_panel {{ padding: .75rem !important; }}
+            .st-key-tracking_evaluation_panel h3 {{ overflow-wrap: anywhere; }}
+        }}
+
+        /* Ficha compacta: etiquetas pegadas a los campos y menos aire vertical. */
+        .st-key-activity_fields_compact [data-testid="stWidgetLabel"],
+        .st-key-tracking_evaluation_panel [data-testid="stWidgetLabel"] {{
+            margin-bottom: 0.15rem !important;
+        }}
+        .st-key-activity_fields_compact [data-testid="stVerticalBlock"],
+        .st-key-tracking_evaluation_panel [data-testid="stVerticalBlock"] {{
+            gap: 0.5rem !important;
+        }}
+        .st-key-activity_fields_compact [data-testid="stHorizontalBlock"],
+        .st-key-tracking_evaluation_panel [data-testid="stHorizontalBlock"] {{
+            align-items: start;
+        }}
+
+        .st-key-tracking_evaluation_panel {{
+            background: rgba(174, 124, 170, 0.08);
+            border: 1px solid rgba(174, 124, 170, 0.35);
+            border-left: 7px solid var(--brand-mauve);
+            border-radius: 1rem;
+            padding: 1rem 1.1rem;
+            margin-top: 1rem;
+        }}
+        .tracking-evaluation-title {{
+            background: var(--brand-mauve);
+            color: white !important;
+            font-weight: 780;
+            border-radius: 0.7rem;
+            padding: 0.7rem 0.9rem;
+            margin-bottom: 0.9rem;
+        }}
+
         div[data-testid="stSelectbox"] label p {{
             font-weight: 700 !important;
         }}
@@ -379,6 +624,205 @@ def apply_brand_theme() -> None:
             color: rgba(28, 48, 84, 0.72) !important;
             font-style: normal;
             font-weight: 600;
+        }}
+
+        /* Tipografía general: 11 pt = 14,67 px. La fuente se toma del sistema
+           si está instalada; las negritas y cursivas originales se conservan. */
+        html, body, .stApp, .stApp p, .stApp label,
+        .stApp li, .stApp a, .stApp button, .stApp input,
+        .stApp textarea, .stApp select, .stApp th, .stApp td,
+        .stApp [data-baseweb="select"],
+        .stApp [data-testid="stMarkdownContainer"] {{
+            font-family: "Franklin Gothic Book", "Franklin Gothic", "Arial", sans-serif !important;
+        }}
+        html, body, .stApp {{
+            font-size: 11pt !important;
+        }}
+        .stApp p, .stApp label, .stApp li,
+        .stApp input, .stApp textarea, .stApp select,
+        .stApp button, .stApp th, .stApp td,
+        .stApp [data-baseweb="select"],
+        .stApp [data-testid="stCaptionContainer"] p,
+        .stApp [data-testid="stWidgetLabel"] p,
+        .stApp [data-testid="stMarkdownContainer"] p,
+        .stApp [data-testid="stMarkdownContainer"] li,
+        .stApp .session-time, .stApp .session-profile,
+        .stApp .nav-helper, .stApp .gizagune-footer,
+        .stApp .weekday-cell, .stApp .day-number,
+        .stApp .day-item, .stApp .more-items {{
+            font-size: 11pt !important;
+        }}
+        /* IMPORTANTE: los iconos de Streamlit son ligaduras en fuente Material.
+           Franklin Gothic en los span las convertía en texto visible: expand_more,
+           _arrow_down, help, etc. Restablecer la familia específica de iconos. */
+        .stApp [data-testid="stIconMaterial"],
+        .stApp [data-testid="stIconMaterial"] span,
+        .stApp .material-symbols-rounded,
+        .stApp .material-symbols-outlined,
+        .stApp .material-icons,
+        .stApp span[class*="material-symbols"],
+        .stApp span[class*="material-icons"] {{
+            font-family: "Material Symbols Rounded", "Material Symbols Outlined", "Material Icons" !important;
+            font-weight: normal !important;
+            font-style: normal !important;
+            font-size: 24px !important;
+            line-height: 1 !important;
+            letter-spacing: normal !important;
+            text-transform: none !important;
+            white-space: nowrap !important;
+            word-wrap: normal !important;
+            direction: ltr !important;
+            font-feature-settings: "liga" !important;
+            -webkit-font-feature-settings: "liga" !important;
+            -webkit-font-smoothing: antialiased !important;
+            flex-shrink: 0 !important;
+        }}
+        /* Los iconos de los encabezados y el menú no se comprimen. */
+        .stApp [data-testid="stExpander"] summary [data-testid="stIconMaterial"],
+        .stApp [data-testid="stPopover"] [data-testid="stIconMaterial"] {{
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            width: 1.5rem !important;
+            min-width: 1.5rem !important;
+        }}
+        .stApp h1 {{ font-size: 1.75rem !important; }}
+        .stApp h2 {{ font-size: 1.45rem !important; }}
+        .stApp h3 {{ font-size: 1.22rem !important; }}
+        .stApp h4, .stApp h5, .stApp h6 {{ font-size: 1.08rem !important; }}
+        /* Permite que las etiquetas largas se partan sin forzar scroll lateral. */
+        .stApp [data-testid="stWidgetLabel"] p,
+        .stApp [data-testid="stMarkdownContainer"] p {{
+            overflow-wrap: anywhere;
+        }}
+        .stApp [data-testid="column"],
+        .stApp [data-testid="stHorizontalBlock"] {{
+            min-width: 0 !important;
+        }}
+
+        /* Red Local de Salud: selector legible, sin textos superpuestos. */
+        .st-key-rls_filters_panel [data-testid="stHorizontalBlock"] {{
+            width: 100% !important;
+            gap: 1rem !important;
+        }}
+        .st-key-rls_filters_panel [data-testid="column"] {{
+            min-width: 0 !important;
+        }}
+        .st-key-rls_filters_panel [data-baseweb="select"] > div {{
+            min-height: 2.75rem !important;
+            height: auto !important;
+            min-width: 0 !important;
+            max-width: 100% !important;
+        }}
+        .st-key-rls_filters_panel [data-baseweb="select"] [data-baseweb="tag"] {{
+            max-width: 100% !important;
+        }}
+        .st-key-rls_filters_panel [data-baseweb="select"] [data-baseweb="tag"] span {{
+            overflow: hidden !important;
+            text-overflow: ellipsis !important;
+            white-space: nowrap !important;
+        }}
+        .st-key-rls_filters_panel [data-testid="stWidgetLabel"] {{
+            margin-bottom: .25rem !important;
+            height: auto !important;
+        }}
+        .st-key-rls_filters_panel [data-testid="stWidgetLabel"] p {{
+            line-height: 1.35 !important;
+            white-space: normal !important;
+        }}
+        .st-key-rls_filters_panel input {{
+            min-width: 0 !important;
+            line-height: 1.5 !important;
+        }}
+        /* Alta de contactos: encabezado corporativo y formulario cerrado al entrar. */
+        .st-key-rls_add_contact_panel [data-testid="stExpander"] {{
+            border: 2px solid var(--brand-sky) !important;
+            border-left: 7px solid var(--brand-gold) !important;
+            border-radius: .85rem !important;
+        }}
+        .st-key-rls_add_contact_panel [data-testid="stExpander"] summary {{
+            background: #EAF6FA !important;
+            border-radius: .7rem !important;
+            padding: .8rem 1rem !important;
+        }}
+        .st-key-rls_add_contact_panel [data-testid="stExpander"] summary p {{
+            color: var(--brand-navy) !important;
+            font-weight: 750 !important;
+            font-size: 11pt !important;
+            line-height: 1.5 !important;
+        }}
+        /* Controles accesibles: 11 pt requiere altura natural y salto de línea. */
+        .stApp [data-testid="stButton"] button,
+        .stApp [data-testid="stFormSubmitButton"] button,
+        .stApp [data-testid="stPopover"] > button,
+        .stApp [data-testid="stDownloadButton"] button,
+        .stApp [data-testid="stBaseButton-secondary"],
+        .stApp [data-testid="stBaseButton-primary"] {{
+            min-height: 3rem !important;
+            height: auto !important;
+            max-width: 100% !important;
+            padding: .55rem .75rem !important;
+            line-height: 1.35 !important;
+            white-space: normal !important;
+            overflow-wrap: anywhere !important;
+            box-sizing: border-box !important;
+        }}
+        .stApp [data-testid="stButton"] button p,
+        .stApp [data-testid="stFormSubmitButton"] button p,
+        .stApp [data-testid="stPopover"] > button p,
+        .stApp [data-testid="stDownloadButton"] button p,
+        .stApp button[data-testid^="stBaseButton"] p {{
+            margin: 0 !important;
+            line-height: 1.35 !important;
+            white-space: normal !important;
+            overflow-wrap: anywhere !important;
+            text-align: center !important;
+        }}
+        .stApp [data-testid="stPopover"] > button {{
+            width: 100% !important;
+            gap: .3rem !important;
+        }}
+        /* Encabezados desplegables, especialmente importar y alta de contactos. */
+        .stApp [data-testid="stExpander"] summary {{
+            min-height: 3.1rem !important;
+            height: auto !important;
+            padding: .7rem .9rem !important;
+            align-items: center !important;
+            box-sizing: border-box !important;
+        }}
+        .stApp [data-testid="stExpander"] summary p {{
+            white-space: normal !important;
+            overflow-wrap: anywhere !important;
+            line-height: 1.4 !important;
+            margin: 0 !important;
+        }}
+        /* Los selectores y sus etiquetas tampoco deben superponerse. */
+        .stApp [data-testid="stWidgetLabel"] {{
+            height: auto !important;
+            min-height: 0 !important;
+            margin-bottom: .2rem !important;
+        }}
+        .stApp [data-testid="stWidgetLabel"] p {{
+            line-height: 1.4 !important;
+            white-space: normal !important;
+        }}
+        .stApp [data-baseweb="select"] > div,
+        .stApp [data-baseweb="input"] > div {{
+            min-height: 2.85rem !important;
+            height: auto !important;
+        }}
+        /* La cabecera debe conservar suficiente espacio para Ayuda y Cerrar sesión. */
+        .session-strip {{ min-width: 0 !important; }}
+        @media (max-width: 750px) {{
+            .st-key-rls_filters_panel [data-testid="stHorizontalBlock"] {{
+                flex-direction: column !important;
+                align-items: stretch !important;
+                gap: .6rem !important;
+            }}
+            .st-key-rls_filters_panel [data-testid="stHorizontalBlock"] > [data-testid="column"] {{
+                width: 100% !important;
+                flex: 0 0 100% !important;
+            }}
         }}
 </style>
         """,
@@ -414,7 +858,8 @@ def clear_data_caches() -> None:
     """Limpia caches de datos tras guardar cambios para que la interfaz vea datos actualizados."""
     for fn in [
         get_evaluations, get_history, get_action_contacts, get_activity_documents,
-        get_contacts, get_access_log, get_questionnaire_responses, get_calendar_events, load_contacts_and_assignments
+        get_contacts, get_access_log, get_questionnaire_responses, get_calendar_events, load_contacts_and_assignments,
+        get_action_details
     ]:
         try:
             fn.clear()
@@ -470,10 +915,16 @@ def read_excel_bytes(file_bytes: bytes) -> pd.DataFrame:
     df = pd.read_excel(excel_file, sheet_name=sheet_name).dropna(how="all").copy()
     df.columns = [normalize_column_name(c) for c in df.columns]
     df = df.drop(columns=[c for c in df.columns if c.lower().startswith("unnamed")], errors="ignore")
+    # Compatibilidad: el Excel de origen puede seguir usando el nombre antiguo.
+    if "Agente promotor" in df.columns and "Preasignación" not in df.columns:
+        df = df.rename(columns={"Agente promotor": "Preasignación"})
     for col in BASE_COLUMNS:
         if col not in df.columns:
             df[col] = ""
-    df = df[BASE_COLUMNS + [c for c in df.columns if c not in BASE_COLUMNS]].copy()
+    # Campo nuevo: se completa al elegir una persona de la Red Local de Salud.
+    if "Agente promotor" not in df.columns:
+        df["Agente promotor"] = ""
+    df = df[BASE_COLUMNS + ["Agente promotor"] + [c for c in df.columns if c not in BASE_COLUMNS and c != "Agente promotor"]].copy()
     df.insert(0, "id_accion", range(1, len(df) + 1))
     df["id_accion"] = df["id_accion"].astype(int)
     for col in df.columns:
@@ -566,6 +1017,7 @@ def init_db(_engine: Engine) -> None:
                 id_accion INTEGER PRIMARY KEY,
                 avance INTEGER NOT NULL DEFAULT 0,
                 estado_evaluacion TEXT NOT NULL DEFAULT 'Sin evaluar',
+                estado_actual TEXT,
                 cumplimiento_indicadores TEXT NOT NULL DEFAULT 'Sin evaluar',
                 valoracion_tecnica TEXT,
                 observaciones TEXT,
@@ -593,6 +1045,7 @@ def init_db(_engine: Engine) -> None:
                 id_accion INTEGER NOT NULL,
                 avance INTEGER NOT NULL DEFAULT 0,
                 estado_evaluacion TEXT NOT NULL DEFAULT 'Sin evaluar',
+                estado_actual TEXT,
                 cumplimiento_indicadores TEXT NOT NULL DEFAULT 'Sin evaluar',
                 valoracion_tecnica TEXT,
                 observaciones TEXT,
@@ -624,7 +1077,40 @@ def init_db(_engine: Engine) -> None:
             )
             """
         ))
+        conn.execute(text(
+            """
+            CREATE TABLE IF NOT EXISTS action_details (
+                id_accion INTEGER PRIMARY KEY,
+                ambito TEXT,
+                tipo TEXT,
+                medida TEXT,
+                preasignacion TEXT,
+                agente_promotor TEXT,
+                personas_destinatarias TEXT,
+                temporalidad TEXT,
+                descripcion TEXT,
+                indicadores TEXT,
+                recursos TEXT,
+                estado_actual TEXT,
+                responsable_seguimiento TEXT,
+                updated_by TEXT,
+                updated_at TEXT NOT NULL
+            )
+            """
+        ))
         contact_id_type = "SERIAL PRIMARY KEY" if is_postgres(engine) else "INTEGER PRIMARY KEY AUTOINCREMENT"
+        # Migración compatible con bases de datos ya existentes: conserva el valor
+        # que antes se guardaba como "Agente promotor" dentro de Preasignación.
+        if is_postgres(engine):
+            has_preassignment = conn.execute(
+                text("SELECT 1 FROM information_schema.columns WHERE table_name = 'action_details' AND column_name = 'preasignacion'")
+            ).first() is not None
+        else:
+            has_preassignment = any(row[1] == "preasignacion" for row in conn.execute(text("PRAGMA table_info(action_details)")).fetchall())
+        if not has_preassignment:
+            conn.execute(text("ALTER TABLE action_details ADD COLUMN preasignacion TEXT"))
+            conn.execute(text("UPDATE action_details SET preasignacion = agente_promotor, agente_promotor = '' WHERE preasignacion IS NULL OR preasignacion = ''"))
+
         conn.execute(text(
             f"""
             CREATE TABLE IF NOT EXISTS contacts (
@@ -667,6 +1153,25 @@ def init_db(_engine: Engine) -> None:
                 role TEXT NOT NULL,
                 scope TEXT,
                 logged_at TEXT NOT NULL
+            )
+            """
+        ))
+        help_id_type = "BIGSERIAL PRIMARY KEY" if is_postgres(engine) else "INTEGER PRIMARY KEY AUTOINCREMENT"
+        conn.execute(text(
+            f"""
+            CREATE TABLE IF NOT EXISTS help_requests (
+                request_id {help_id_type},
+                profile_name TEXT,
+                scope TEXT,
+                action_id INTEGER,
+                action_title TEXT,
+                contact_name TEXT,
+                contact_email TEXT,
+                contact_phone TEXT,
+                reason TEXT NOT NULL,
+                service_open INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'Pendiente',
+                created_at TEXT NOT NULL
             )
             """
         ))
@@ -798,6 +1303,7 @@ def init_db(_engine: Engine) -> None:
         ))
     evaluation_extra_columns = {
         "updated_by": "TEXT",
+        "estado_actual": "TEXT",
         "link_promotora": "TEXT",
         "link_promotora_enviado": "INTEGER NOT NULL DEFAULT 0",
         "link_promotora_fecha": "TEXT",
@@ -829,7 +1335,7 @@ def get_evaluations(_engine: Engine) -> pd.DataFrame:
         df = pd.read_sql_query(text("SELECT * FROM evaluations"), conn)
     if df.empty:
         return pd.DataFrame(columns=[
-            "id_accion", "avance", "estado_evaluacion", "cumplimiento_indicadores", "valoracion_tecnica",
+            "id_accion", "avance", "estado_evaluacion", "estado_actual", "cumplimiento_indicadores", "valoracion_tecnica",
             "observaciones", "responsable_seguimiento", "fecha_actualizacion", "evidencias", "riesgos",
             "proximos_pasos", "prioridad", "link_promotora", "link_promotora_enviado", "link_promotora_fecha",
             "link_participante", "link_participante_enviado", "link_participante_fecha", "updated_by", "updated_at",
@@ -845,7 +1351,7 @@ def get_history(_engine: Engine) -> pd.DataFrame:
         df = pd.read_sql_query(text("SELECT * FROM evaluation_history ORDER BY updated_at ASC, id ASC"), conn)
     if df.empty:
         return pd.DataFrame(columns=[
-            "id", "id_accion", "avance", "estado_evaluacion", "cumplimiento_indicadores", "valoracion_tecnica",
+            "id", "id_accion", "avance", "estado_evaluacion", "estado_actual", "cumplimiento_indicadores", "valoracion_tecnica",
             "observaciones", "responsable_seguimiento", "fecha_actualizacion", "evidencias", "riesgos",
             "proximos_pasos", "prioridad", "updated_by", "updated_at",
         ])
@@ -964,6 +1470,84 @@ def delete_new_challenge(engine: Engine, challenge_id: int) -> None:
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM new_challenges WHERE challenge_id = :challenge_id"), {"challenge_id": int(challenge_id)})
     clear_data_caches()
+
+@st.cache_data(ttl=300, show_spinner=False)
+def get_action_details(_engine: Engine) -> pd.DataFrame:
+    engine = _engine
+    with engine.begin() as conn:
+        df = pd.read_sql_query(text("SELECT * FROM action_details ORDER BY id_accion ASC"), conn)
+    if df.empty:
+        return pd.DataFrame(columns=[
+            "id_accion", "ambito", "tipo", "medida", "preasignacion", "agente_promotor", "personas_destinatarias",
+            "temporalidad", "descripcion", "indicadores", "recursos", "estado_actual",
+            "responsable_seguimiento", "updated_by", "updated_at",
+        ])
+    df["id_accion"] = pd.to_numeric(df["id_accion"], errors="coerce").fillna(0).astype(int)
+    return clean_interface_dataframe(df)
+
+
+def apply_action_details(data: pd.DataFrame, details: pd.DataFrame) -> pd.DataFrame:
+    """Superpone los datos editables guardados sobre la matriz original."""
+    if details is None or details.empty:
+        return data.copy()
+    result = data.copy()
+    field_map = {
+        "ambito": "Ámbito",
+        "tipo": "Tipo",
+        "medida": "Medida",
+        "preasignacion": "Preasignación",
+        "agente_promotor": "Agente promotor",
+        "personas_destinatarias": "Personas destinatarias",
+        "temporalidad": "Temporalidad",
+        "descripcion": "Descripción",
+        "indicadores": "Indicadores",
+        "recursos": "Recursos",
+        "estado_actual": "estado_actual",
+        "responsable_seguimiento": "responsable_seguimiento",
+    }
+    by_id = {int(row["id_accion"]): row for _, row in details.iterrows() if int(row.get("id_accion", 0) or 0) > 0}
+    for idx, row in result.iterrows():
+        detail = by_id.get(int(row["id_accion"]))
+        if detail is None:
+            continue
+        for source_col, target_col in field_map.items():
+            value = safe_text(detail.get(source_col))
+            if value:
+                result.at[idx, target_col] = value
+    return result
+
+
+def save_action_details(engine: Engine, payload: dict[str, Any], user_name: str) -> None:
+    now = datetime.now().isoformat(timespec="seconds")
+    data = {
+        "id_accion": int(payload["id_accion"]),
+        "ambito": safe_text(payload.get("ambito")),
+        "tipo": safe_text(payload.get("tipo")),
+        "medida": safe_text(payload.get("medida")),
+        "preasignacion": safe_text(payload.get("preasignacion")),
+        "agente_promotor": safe_text(payload.get("agente_promotor")),
+        "personas_destinatarias": safe_text(payload.get("personas_destinatarias")),
+        "temporalidad": safe_text(payload.get("temporalidad")),
+        "descripcion": safe_text(payload.get("descripcion")),
+        "indicadores": safe_text(payload.get("indicadores")),
+        "recursos": safe_text(payload.get("recursos")),
+        "estado_actual": safe_text(payload.get("estado_actual")) or "No iniciada",
+        "updated_by": safe_text(user_name),
+        "updated_at": now,
+    }
+    fields = list(data.keys())
+    updates = ", ".join([f"{field}=excluded.{field}" for field in fields if field != "id_accion"])
+    with engine.begin() as conn:
+        conn.execute(
+            text(f"""
+                INSERT INTO action_details ({", ".join(fields)})
+                VALUES ({", ".join([":" + field for field in fields])})
+                ON CONFLICT(id_accion) DO UPDATE SET {updates}
+            """),
+            data,
+        )
+    clear_data_caches()
+
 
 def save_action_contacts(engine: Engine, id_accion: int, contacto_ids: list[int], user_name: str) -> None:
     now = datetime.now().isoformat(timespec="seconds")
@@ -1217,14 +1801,14 @@ def render_questionnaire_results(engine: Engine, id_accion: int | None = None) -
     label_map = {"promotora": "Persona Promotora", "participante": "Persona participante"}
     responses["Tipo de cuestionario"] = responses["questionnaire_type"].map(label_map).fillna(responses["questionnaire_type"])
     summary = responses.groupby("Tipo de cuestionario", dropna=False).size().reset_index(name="Respuestas")
-    st.dataframe(summary, use_container_width=True, hide_index=True)
+    st.dataframe(summary, width="stretch", hide_index=True)
     visible = [
         "submitted_at", "Tipo de cuestionario", "action_title", "respondent_entity", "respondent_name",
         "rating_general", "rating_usefulness", "rating_clarity", "objectives_met", "would_repeat",
         "would_recommend", "comments",
     ]
     visible = [col for col in visible if col in responses.columns]
-    st.dataframe(responses[visible], use_container_width=True, hide_index=True)
+    st.dataframe(responses[visible], width="stretch", hide_index=True)
     buffer = io.BytesIO()
     with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
         responses.to_excel(writer, index=False, sheet_name="Cuestionarios")
@@ -1481,7 +2065,7 @@ def merge_matrix_evaluations(matrix: pd.DataFrame, evaluations: pd.DataFrame) ->
     if evaluations.empty:
         merged = matrix.copy()
         defaults = {
-            "avance": 0, "estado_evaluacion": "Sin evaluar", "cumplimiento_indicadores": "Sin evaluar",
+            "avance": 0, "estado_evaluacion": "Sin evaluar", "estado_actual": "", "cumplimiento_indicadores": "Sin evaluar",
             "valoracion_tecnica": "", "observaciones": "", "responsable_seguimiento": "",
             "fecha_actualizacion": "", "evidencias": "", "riesgos": "", "proximos_pasos": "",
             "prioridad": "Media", "link_promotora": "", "link_promotora_enviado": 0, "link_promotora_fecha": "",
@@ -1500,7 +2084,7 @@ def render_home_image() -> None:
     if HOME_IMAGE_PATH.exists():
         left, center, right = st.columns([1, 3, 1])
         with center:
-            st.image(str(HOME_IMAGE_PATH), use_container_width=True)
+            st.image(str(HOME_IMAGE_PATH), width="stretch")
 
 
 def render_login_title() -> None:
@@ -1600,58 +2184,102 @@ def authenticate(engine: Engine) -> bool:
     return False
 
 
-def sidebar_user() -> str:
-    with st.sidebar:
-        st.header("Sesión")
-        profile_name = st.session_state.get("profile_name", "Sin perfil")
-        role = st.session_state.get("role", "")
-        scope = st.session_state.get("scope", "")
-        st.write(f"**Perfil:** {profile_name}")
-        if role == "admin":
-            st.caption("Acceso de administración: todas las actividades, evolución y administración técnica.")
-        else:
-            st.caption("Perfil de ámbito: puede consultar y evaluar las acciones de su propio ámbito.")
-        if st.button("Cerrar sesión"):
+def render_session_bar() -> str:
+    """Cabecera de sesión: perfil, fecha/hora, ayuda y cierre de sesión."""
+    profile_name = safe_text(st.session_state.get("profile_name")) or "Sin perfil"
+    now = madrid_now()
+    weekday_names = {
+        0: "Lunes", 1: "Martes", 2: "Miércoles", 3: "Jueves",
+        4: "Viernes", 5: "Sábado", 6: "Domingo",
+    }
+    day_name = weekday_names.get(now.weekday(), "")
+
+    st.markdown(
+        """
+        <style>
+        .session-strip {
+            background: #FFFFFF;
+            border: 1px solid rgba(28,48,84,.14);
+            border-radius: 14px;
+            padding: .72rem 1rem;
+            margin: .2rem 0 1rem 0;
+            box-shadow: 0 2px 8px rgba(28,48,84,.05);
+        }
+        .session-profile {font-weight: 750; color: #1C3054; font-size: .98rem;}
+        .session-time {color: #5d6a7d; font-size: .91rem; margin-top: .15rem;}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    info_col, help_col, logout_col = st.columns([5, 2.5, 2.5], vertical_alignment="center")
+    with info_col:
+        st.markdown(
+            f"""
+            <div class="session-strip">
+                <div class="session-profile">Perfil activo: {html.escape(profile_name)}</div>
+                <div class="session-time">{day_name} · {now.strftime('%d/%m/%Y')} · {now.strftime('%H:%M')}</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    with help_col:
+        with st.popover("❓ Ayuda", width="stretch"):
+            st.markdown("**Atención y soporte**")
+            st.markdown("✉️ [osasunsarea@erandio.eus](mailto:osasunsarea@erandio.eus)")
+            st.markdown("📱 [669 805 544](tel:+34669805544)")
+            st.caption("Horario de atención: lunes a viernes, de 09:00 a 17:00.")
+            whatsapp_text = "Hola, necesito ayuda con la aplicación Erandio Mugitzen ari da!."
+            whatsapp_url = "https://wa.me/34669805544?text=" + whatsapp_text.replace(" ", "%20").replace("!", "%21")
+            st.markdown(
+                f'<a href="{whatsapp_url}" target="_blank" rel="noopener noreferrer" style="display:block;text-align:center;padding:.65rem .8rem;border-radius:.6rem;background:#1C3054;color:#fff!important;font-weight:700;text-decoration:none;margin-top:.55rem;">💬 Iniciar chat por WhatsApp</a>',
+                unsafe_allow_html=True,
+            )
+
+    with logout_col:
+        if st.button("Cerrar sesión", key="top_logout", width="stretch"):
             st.session_state.clear()
             st.rerun()
+
     return str(st.session_state.get("user_name", profile_name)).strip()
 
 
 def filter_dataframe(df: pd.DataFrame) -> pd.DataFrame:
-    with st.sidebar:
-        st.header("Filtros")
-
-        def multi_filter(column: str, label: str) -> list[str]:
-            values = sorted([v for v in df[column].dropna().unique().tolist() if str(v).strip()])
-            return st.multiselect(label, values, default=values)
-
-        ambitos = multi_filter("Ámbito", "Ámbito")
-        estados = multi_filter("Estado", "Estado original")
-        tipos = multi_filter("Tipo", "Tipo")
-        promotores = multi_filter("Agente promotor", "Agente promotor")
-        estado_eval = st.multiselect("Estado de evaluación", STATUS_OPTIONS, default=STATUS_OPTIONS)
-        texto = st.text_input("Buscar texto", placeholder="Título, descripción, indicadores...")
-
-    filtered = df[
-        df["Ámbito"].isin(ambitos)
-        & df["Estado"].isin(estados)
-        & df["Tipo"].isin(tipos)
-        & df["Agente promotor"].isin(promotores)
-        & df["estado_evaluacion"].fillna("Sin evaluar").isin(estado_eval)
-    ].copy()
-    if texto:
-        haystack = filtered[["Título", "Descripción", "Indicadores", "Medida"]].fillna("").agg(" ".join, axis=1).str.lower()
-        filtered = filtered[haystack.str.contains(texto.lower(), regex=False)]
-    return filtered
+    """Sin filtros globales laterales; solo normaliza valores operativos."""
+    working = df.copy()
+    if "Preasignación" in working.columns:
+        working["Preasignación"] = working["Preasignación"].apply(safe_text).replace("", "Pendiente")
+    if "Agente promotor" in working.columns:
+        working["Agente promotor"] = working["Agente promotor"].apply(safe_text)
+    if "estado_actual" in working.columns:
+        working["estado_actual"] = working["estado_actual"].apply(safe_text)
+        working["estado_actual"] = working["estado_actual"].where(
+            working["estado_actual"].isin(ACTION_STATUS_OPTIONS),
+            "No iniciada",
+        )
+    if "estado_evaluacion" in working.columns:
+        working["estado_evaluacion"] = working["estado_evaluacion"].apply(safe_text).replace("", "Sin evaluar")
+    return working
 
 
 def apply_profile_scope(data: pd.DataFrame) -> pd.DataFrame:
-    """Limita las acciones al ámbito asignado al perfil, salvo administración."""
+    """Limita las acciones al ámbito del perfil cuando corresponde.
+
+    Administración y Dirección mantienen visión transversal. Los perfiles de
+    Alimentación, Deporte, Educación, Ocio y tiempo libre y Bienestar emocional
+    solo trabajan con las acciones de su propio ámbito.
+    """
     scope = safe_text(st.session_state.get("scope"))
     role = safe_text(st.session_state.get("role"))
-    if role == "admin" or not scope:
+    profile_name = safe_text(st.session_state.get("profile_name"))
+
+    if role == "admin" or profile_name == "Dirección" or not scope:
         return data.copy()
-    return data[data["Ámbito"].astype(str).str.strip().str.casefold() == scope.casefold()].copy()
+
+    return data[
+        data["Ámbito"].astype(str).str.strip().str.casefold() == scope.casefold()
+    ].copy()
 
 
 
@@ -2059,7 +2687,7 @@ def build_overdue_task_candidates(data: pd.DataFrame, engine: Engine) -> list[di
                 pass
             candidates.append({
                 "reminder_key": f"derived:{task_key}:{due_date.isoformat()}",
-                "task_source": "Ficha de evaluación",
+                "task_source": "Ficha de actividad",
                 "task_identifier": task_key,
                 "id_accion": id_accion,
                 "accion_titulo": action_label,
@@ -2219,7 +2847,7 @@ def combine_task_rows_for_calendar(data: pd.DataFrame, engine: Engine) -> pd.Dat
                 "fecha": date_value,
                 "hora": "",
                 "tipo": "Tarea",
-                "origen": "Ficha de evaluación",
+                "origen": "Ficha de actividad",
                 "titulo": safe_text(row.get("Id_acción + Título")),
                 "descripcion": safe_text(row.get("Próximos pasos")),
                 "responsable": safe_text(row.get("Responsable de seguimiento")),
@@ -2229,7 +2857,6 @@ def combine_task_rows_for_calendar(data: pd.DataFrame, engine: Engine) -> pd.Dat
             })
     try:
         manual_tasks = get_manual_tasks(engine)
-        manual_tasks = apply_contact_labels_to_tasks(manual_tasks, contacts_for_mail)
     except Exception:
         manual_tasks = pd.DataFrame()
     if not manual_tasks.empty:
@@ -2414,7 +3041,7 @@ def render_calendar(data: pd.DataFrame, user_name: str, engine: Engine) -> None:
     st.markdown("### Vista de calendario")
     bar_left, bar_center, bar_right = st.columns([1, 5, 1])
     with bar_left:
-        if st.button("◀ Anteriores", use_container_width=True):
+        if st.button("◀ Anteriores", width="stretch"):
             current_index = month_values.index(st.session_state["calendar_start_month"])
             st.session_state["calendar_start_month"] = month_values[max(0, current_index - 3)]
             st.rerun()
@@ -2428,7 +3055,7 @@ def render_calendar(data: pd.DataFrame, user_name: str, engine: Engine) -> None:
         )
         st.session_state["calendar_start_month"] = selected_month
     with bar_right:
-        if st.button("Posteriores ▶", use_container_width=True):
+        if st.button("Posteriores ▶", width="stretch"):
             current_index = month_values.index(st.session_state["calendar_start_month"])
             st.session_state["calendar_start_month"] = month_values[min(len(month_values) - 1, current_index + 3)]
             st.rerun()
@@ -2661,7 +3288,7 @@ def render_calendar(data: pd.DataFrame, user_name: str, engine: Engine) -> None:
         with st.expander("Ver agenda en tabla", expanded=False):
             st.dataframe(
                 clean_interface_dataframe(agenda_display[["Fecha", "Hora", "Tipo", "Origen", "Título / actividad", "Descripción / próximos pasos", "Responsable", "Estado", "Lugar / enlace", "Fecha de vencimiento"]]),
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
             )
             buffer = io.BytesIO()
@@ -2681,7 +3308,7 @@ def render_calendar(data: pd.DataFrame, user_name: str, engine: Engine) -> None:
         edit_cols = ["event_id", "title", "event_type", "description", "location", "start_date", "start_time", "end_date", "end_time", "responsable"]
         edited_events = st.data_editor(
             events[edit_cols],
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
             disabled=["event_id"],
             column_config={
@@ -2719,7 +3346,7 @@ def render_calendar(data: pd.DataFrame, user_name: str, engine: Engine) -> None:
 
 def render_tasks(data: pd.DataFrame, user_name: str, engine: Engine) -> None:
     st.subheader("Tareas")
-    st.caption("Seguimiento operativo de próximos pasos derivados de las fichas de evaluación y tareas añadidas manualmente.")
+    st.caption("Seguimiento operativo de próximos pasos derivados de las fichas de actividad y tareas añadidas manualmente.")
 
     contacts = get_contacts(engine)
     contact_options, _, _ = build_contact_option_map(contacts)
@@ -2727,13 +3354,13 @@ def render_tasks(data: pd.DataFrame, user_name: str, engine: Engine) -> None:
     action_tasks = apply_contact_labels_to_tasks(build_action_task_rows(data, overrides), contacts)
 
     st.markdown("### Tareas generadas desde Próximos pasos")
-    st.caption("Se nutren automáticamente del campo Próximos pasos de cada Ficha de evaluación. Puedes completar descripción, vencimiento y estado.")
+    st.caption("Se nutren automáticamente del campo Próximos pasos de cada Ficha de actividad. Puedes completar descripción, vencimiento y estado.")
     if action_tasks.empty:
-        st.info("Todavía no hay próximos pasos registrados en las fichas de evaluación.")
+        st.info("Todavía no hay próximos pasos registrados en las fichas de actividad.")
     else:
         edited_action_tasks = st.data_editor(
             action_tasks,
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
             disabled=["task_key", "contacto_id", "Id_acción + Título", "Próximos pasos", "Responsable de seguimiento", "Fecha de petición"],
             column_config={
@@ -2814,7 +3441,7 @@ def render_tasks(data: pd.DataFrame, user_name: str, engine: Engine) -> None:
         ]
         edited_manual = st.data_editor(
             visible_manual[editor_cols],
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
             disabled=["task_id", "id_accion", "accion_titulo", "contacto_id", "Id_acción + Título"],
             column_config={
@@ -2860,7 +3487,7 @@ def render_tasks(data: pd.DataFrame, user_name: str, engine: Engine) -> None:
     combined = []
     if not action_tasks.empty:
         derived = action_tasks.copy()
-        derived["Origen"] = "Ficha de evaluación"
+        derived["Origen"] = "Ficha de actividad"
         combined.append(derived[["Origen", "Id_acción + Título", "Próximos pasos", "Descripción", "Responsable de seguimiento", "Contacto RLS", "Fecha de petición", "Fecha de vencimiento", "Estado"]])
     if not manual_tasks.empty:
         manual_export = visible_manual.rename(columns={
@@ -2992,7 +3619,7 @@ def render_new_challenges(data: pd.DataFrame, user_name: str, engine: Engine) ->
     ]
     edited = st.data_editor(
         visible[editor_cols],
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
         disabled=["challenge_id", "id_accion", "accion_titulo", "updated_by", "updated_at"],
         column_config={
@@ -3055,103 +3682,158 @@ def render_new_challenges(data: pd.DataFrame, user_name: str, engine: Engine) ->
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
 
-def render_dashboard(df: pd.DataFrame) -> None:
+def render_dashboard(df: pd.DataFrame, solo_grafico_ambito: bool = False) -> None:
+    """Panel general completo o gráfico circular exclusivo para perfiles de ámbito."""
     chart_df = df.copy()
-
-    # Limpieza específica para gráficos: evita categorías técnicas como
-    # undefined/null/nan y no las convierte en leyenda visible.
     chart_df["Ámbito"] = chart_df["Ámbito"].apply(safe_text)
     chart_df["estado_evaluacion"] = chart_df["estado_evaluacion"].apply(safe_text)
     chart_df["estado_evaluacion"] = chart_df["estado_evaluacion"].where(
-        chart_df["estado_evaluacion"].isin(STATUS_OPTIONS),
-        "Sin evaluar",
+        chart_df["estado_evaluacion"].isin(STATUS_OPTIONS), "Sin evaluar"
+    )
+    chart_df["estado_actual"] = chart_df["estado_actual"].apply(safe_text)
+    chart_df["estado_actual"] = chart_df["estado_actual"].where(
+        chart_df["estado_actual"].isin(ACTION_STATUS_OPTIONS), "No iniciada"
     )
 
-    col1, col2, col3, col4 = st.columns(4)
-    col1.metric("Acciones filtradas", len(chart_df))
-    col2.metric("Iniciadas", int((chart_df["estado_evaluacion"] == "Iniciado").sum()))
-    col3.metric("Completadas", int((chart_df["estado_evaluacion"] == "Completado").sum()))
-    col4.metric("Sin evaluar", int((chart_df["estado_evaluacion"] == "Sin evaluar").sum()))
+    # Perfiles de Alimentación, Deporte, Educación, Ocio y Bienestar emocional:
+    # únicamente gráfico de queso con las acciones de su ámbito.
+    if not solo_grafico_ambito:
+        col1, col2, col3, col4, col5 = st.columns(5)
+        col1.metric("Acciones filtradas", len(chart_df))
+        col2.metric("Iniciadas", int((chart_df["estado_actual"] == "Iniciada").sum()))
+        col3.metric("Completadas", int((chart_df["estado_actual"] == "Completada").sum()))
+        col4.metric("No iniciadas", int((chart_df["estado_actual"] == "No iniciada").sum()))
+        col5.metric("No procede", int((chart_df["estado_actual"] == "No procede").sum()))
 
-    left, right = st.columns(2)
-    with left:
-        st.subheader("Acciones por ámbito y estado")
-        chart_data = (
-            chart_df[chart_df["Ámbito"].astype(str).str.strip() != ""]
-            .groupby(["Ámbito", "estado_evaluacion"], dropna=False)
-            .size()
-            .reset_index(name="acciones")
-        )
-        if not chart_data.empty:
-            fig = px.bar(
-                chart_data,
-                x="Ámbito",
-                y="acciones",
-                color="estado_evaluacion",
-                text="acciones",
-                barmode="stack",
-                category_orders={"estado_evaluacion": STATUS_OPTIONS},
-                color_discrete_sequence=BRAND_COLORS,
-                labels={
-                    "Ámbito": "Ámbito",
-                    "acciones": "Acciones",
-                    "estado_evaluacion": "Estado de evaluación",
-                },
+        left, right = st.columns(2)
+        with left:
+            st.subheader("Acciones por ámbito y estado actual")
+            chart_data = (
+                chart_df[chart_df["Ámbito"].astype(str).str.strip() != ""]
+                .groupby(["Ámbito", "estado_actual"], dropna=False)
+                .size().reset_index(name="acciones")
             )
-            fig.update_traces(textposition="inside")
-            st.plotly_chart(apply_plotly_brand_layout(fig), use_container_width=True)
-        else:
-            st.info("No hay datos suficientes para mostrar este gráfico.")
-    with right:
-        st.subheader("Estado de evaluación")
+            if not chart_data.empty:
+                fig = px.bar(
+                    chart_data, x="Ámbito", y="acciones", color="estado_actual",
+                    text="acciones", barmode="stack",
+                    category_orders={"estado_actual": ACTION_STATUS_OPTIONS},
+                    color_discrete_sequence=BRAND_COLORS,
+                    labels={"Ámbito": "Ámbito", "acciones": "Acciones", "estado_actual": "Estado actual"},
+                )
+                fig.update_traces(textposition="inside")
+                st.plotly_chart(apply_plotly_brand_layout(fig), width="stretch")
+            else:
+                st.info("No hay datos suficientes para mostrar este gráfico.")
+
+    def mostrar_grafico_circular() -> None:
+        st.subheader("Estado actual de las acciones")
         chart_data = (
-            chart_df[chart_df["estado_evaluacion"].astype(str).str.strip() != ""]
-            .groupby("estado_evaluacion", dropna=False)
-            .size()
-            .reset_index(name="acciones")
+            chart_df[chart_df["estado_actual"].astype(str).str.strip() != ""]
+            .groupby("estado_actual", dropna=False)
+            .size().reset_index(name="acciones")
         )
-        chart_data = chart_data[chart_data["estado_evaluacion"].isin(STATUS_OPTIONS)]
+        chart_data = chart_data[chart_data["estado_actual"].isin(ACTION_STATUS_OPTIONS)]
         if not chart_data.empty:
             fig = px.pie(
-                chart_data,
-                names="estado_evaluacion",
-                values="acciones",
-                category_orders={"estado_evaluacion": STATUS_OPTIONS},
+                chart_data, names="estado_actual", values="acciones",
+                category_orders={"estado_actual": ACTION_STATUS_OPTIONS},
                 color_discrete_sequence=BRAND_COLORS,
-                labels={"estado_evaluacion": "Estado de evaluación", "acciones": "Acciones"},
+                labels={"estado_actual": "Estado actual", "acciones": "Acciones"},
             )
-            st.plotly_chart(apply_plotly_brand_layout(fig), use_container_width=True)
+            st.plotly_chart(apply_plotly_brand_layout(fig), width="stretch")
         else:
             st.info("No hay datos suficientes para mostrar este gráfico.")
 
-    st.subheader("Acciones pendientes de completar")
-    columns = ["id_accion", "Ámbito", "Título", "Estado", "estado_evaluacion", "cumplimiento_indicadores", "responsable_seguimiento", "updated_by"]
-    pending = chart_df[chart_df["estado_evaluacion"].isin(["Sin evaluar", "Iniciado"])]
-    st.dataframe(clean_interface_dataframe(pending.sort_values(["estado_evaluacion", "id_accion"])[columns].head(20)), use_container_width=True, hide_index=True)
+    if solo_grafico_ambito:
+        mostrar_grafico_circular()
+    else:
+        with right:
+            mostrar_grafico_circular()
+
+    st.subheader("Acciones pendientes y No procede")
+    pending = chart_df[chart_df["estado_actual"].isin(["No iniciada", "Iniciada", "No procede"])].copy()
+    # La edición de la ficha y la evaluación pueden guardar el siguiente paso en
+    # campos distintos. Se prioriza el de evaluación, como hace la ficha.
+    def column_or_blank(name: str) -> pd.Series:
+        if name in pending.columns:
+            return pending[name].apply(safe_text)
+        return pd.Series("", index=pending.index, dtype="object")
+
+    next_steps = column_or_blank("proximos_pasos")
+    fallback_steps = column_or_blank("Medida")
+    pending["Próximo paso"] = next_steps.where(next_steps.ne(""), fallback_steps)
+    display_cols = [
+        "id_accion", "Ámbito", "Título", "estado_actual", "Preasignación",
+        "Agente promotor", "Próximo paso",
+    ]
+    for col in display_cols:
+        if col not in pending.columns:
+            pending[col] = ""
+    pending = pending.sort_values(["estado_actual", "id_accion"])[display_cols]
+    pending = pending.rename(columns={
+        "id_accion": "Id_accion", "Título": "Título",
+        "estado_actual": "Estado actual", "Preasignación": "Asignado a",
+        "Agente promotor": "Agente Promotor",
+    })
+    if pending.empty:
+        st.info("No hay acciones pendientes ni clasificadas como No procede.")
+    else:
+        st.dataframe(
+            clean_interface_dataframe(pending),
+            width="stretch",
+            hide_index=True,
+            column_config={
+                "Id_accion": st.column_config.NumberColumn("Id_accion", width="small"),
+                "Ámbito": st.column_config.TextColumn("Ámbito", width="medium"),
+                "Título": st.column_config.TextColumn("Título", width="large"),
+                "Estado actual": st.column_config.TextColumn("Estado actual", width="small"),
+                "Asignado a": st.column_config.TextColumn("Asignado a", width="medium"),
+                "Agente Promotor": st.column_config.TextColumn("Agente Promotor", width="medium"),
+                "Próximo paso": st.column_config.TextColumn("Próximo paso", width="large"),
+            },
+        )
+
+def render_dashboard_export(data: pd.DataFrame, engine: Engine) -> None:
+    """Exporta todas las acciones autorizadas y sus campos actuales."""
+    contacts, assignments = load_contacts_and_assignments(engine)
+    export = clean_interface_dataframe(merge_assignments(data, assignments, contacts))
+    next_steps = export["proximos_pasos"].apply(safe_text)
+    export["Próximo paso"] = next_steps.where(next_steps.ne(""), export["Medida"].apply(safe_text))
+    export = export.rename(columns={
+        "id_accion": "Id_accion", "Preasignación": "Asignado a",
+        "estado_actual": "Estado actual", "Estado": "Estado original",
+        "estado_evaluacion": "Estado de evaluación",
+        "personas_red_asignadas": "Personas de la red asignadas",
+        "num_personas_red": "Número de personas asignadas",
+    }).sort_values("Id_accion")
+    buffer = io.BytesIO()
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        export.to_excel(writer, index=False, sheet_name="Todas las acciones")
+        sheet = writer.sheets["Todas las acciones"]
+        sheet.freeze_panes = "A2"
+        sheet.auto_filter.ref = sheet.dimensions
+        for column in sheet.columns:
+            for cell in column:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
+            sheet.column_dimensions[column[0].column_letter].width = min(55, max(14, len(str(column[0].value)) + 3))
+    st.download_button(
+        "Descargar información completa de las acciones (Excel)",
+        buffer.getvalue(), "acciones_completas.xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        key="dashboard_full_actions_export",
+    )
+    st.caption(f"Incluye {len(export)} acciones y todos sus campos, dentro del ámbito autorizado de tu perfil.")
+
 
 def render_matrix(df: pd.DataFrame, all_data: pd.DataFrame, contacts: pd.DataFrame, assignments: pd.DataFrame, user_name: str, engine: Engine) -> None:
     visible_columns = [
-        "id_accion", "Ámbito", "Título", "Tipo", "Estado", "Agente promotor", "Temporalidad",
+        "id_accion", "Ámbito", "Título", "Tipo", "Estado", "estado_actual", "Preasignación", "Agente promotor", "Temporalidad",
         "personas_red_asignadas", "num_personas_red",
         "estado_evaluacion", "cumplimiento_indicadores", "responsable_seguimiento", "fecha_actualizacion", "updated_by", "updated_at",
     ]
-    st.caption("Selecciona una fila de la matriz para abrir la ficha de evaluación de esa acción.")
-    matrix_event = st.dataframe(
-        df[visible_columns],
-        use_container_width=True,
-        hide_index=True,
-        on_select="rerun",
-        selection_mode="single-row",
-        key="matrix_actions_table",
-    )
-    selected_rows = matrix_event.selection.rows if matrix_event is not None else []
-    if selected_rows:
-        selected_row_index = int(selected_rows[0])
-        if 0 <= selected_row_index < len(df):
-            selected_action_id = int(df.iloc[selected_row_index]["id_accion"])
-            st.markdown("---")
-            st.markdown("## Ficha de evaluación de la acción seleccionada")
-            render_action_detail(df, all_data, user_name, engine, selected_action_id=selected_action_id)
+    st.dataframe(df[visible_columns].rename(columns={"Preasignación": "Asignado a", "Medida": "Próximo paso"}), width="stretch", hide_index=True)
 
     st.markdown("### Asignar personas de la Red Local de Salud")
     if contacts.empty:
@@ -3228,49 +3910,52 @@ def render_contacts(contacts: pd.DataFrame, assignments: pd.DataFrame, data: pd.
     col3.metric("Comisiones", contacts["Comisión"].replace("", pd.NA).dropna().nunique() if not contacts.empty else 0)
     col4.metric("Contactos asignados", assignments["contacto_id"].nunique() if not assignments.empty else 0)
 
-    with st.expander("Añadir nueva persona", expanded=contacts.empty):
-        with st.form("add_contact_form", clear_on_submit=True):
-            c1, c2 = st.columns(2)
-            persona = c1.text_input("Persona")
-            entidad = c2.text_input("Entidad")
-            c3, c4 = st.columns(2)
-            categoria = c3.text_input("Categoría")
-            subcategoria = c4.text_input("Subcategoría")
-            c5, c6 = st.columns(2)
-            comision = c5.text_input("Comisión")
-            perfil = c6.text_input("Perfil")
-            c7, c8 = st.columns(2)
-            telefono = c7.text_input("Teléfono")
-            mail = c8.text_input("Mail")
-            submitted = st.form_submit_button("Añadir persona")
-        if submitted:
-            if not user_name:
-                st.error("Antes de añadir una persona, escribe tu nombre en la barra lateral.")
-            elif not safe_text(persona) and not safe_text(entidad):
-                st.error("Introduce al menos la persona o la entidad.")
-            else:
-                add_contact(engine, {
-                    "Categoria": categoria,
-                    "Subcategoria": subcategoria,
-                    "Comisión": comision,
-                    "Perfil": perfil,
-                    "Entidad": entidad,
-                    "Teléfono": telefono,
-                    "Persona": persona,
-                    "Mail": mail,
-                }, user_name)
-                st.success("Persona añadida a la Red Local de Salud.")
-                st.rerun()
+    with st.container(key="rls_add_contact_panel"):
+        with st.expander("+ AÑADIR NUEVA PERSONA", expanded=False):
+            with st.form("add_contact_form", clear_on_submit=True):
+                c1, c2 = st.columns(2)
+                persona = c1.text_input("Persona")
+                entidad = c2.text_input("Entidad")
+                c3, c4 = st.columns(2)
+                categoria = c3.text_input("Categoría")
+                subcategoria = c4.text_input("Subcategoría")
+                c5, c6 = st.columns(2)
+                comision = c5.text_input("Comisión")
+                perfil = c6.text_input("Perfil")
+                c7, c8 = st.columns(2)
+                telefono = c7.text_input("Teléfono")
+                mail = c8.text_input("Mail")
+                submitted = st.form_submit_button("Añadir persona")
+            if submitted:
+                if not user_name:
+                    st.error("Antes de añadir una persona, escribe tu nombre en la barra lateral.")
+                elif not safe_text(persona) and not safe_text(entidad):
+                    st.error("Introduce al menos la persona o la entidad.")
+                else:
+                    add_contact(engine, {
+                        "Categoria": categoria,
+                        "Subcategoria": subcategoria,
+                        "Comisión": comision,
+                        "Perfil": perfil,
+                        "Entidad": entidad,
+                        "Teléfono": telefono,
+                        "Persona": persona,
+                        "Mail": mail,
+                    }, user_name)
+                    st.success("Persona añadida a la Red Local de Salud.")
+                    st.rerun()
 
     if contacts.empty:
         return
 
-    with st.expander("Filtros", expanded=True):
-        c1, c2, c3, c4 = st.columns(4)
-        categoria = c1.multiselect("Categoría", sorted([v for v in contacts["Categoria"].unique() if safe_text(v)]))
-        comision = c2.multiselect("Comisión", sorted([v for v in contacts["Comisión"].unique() if safe_text(v)]))
-        perfil = c3.multiselect("Perfil", sorted([v for v in contacts["Perfil"].unique() if safe_text(v)]))
-        texto = c4.text_input("Buscar", placeholder="Persona, entidad, email...")
+    with st.container(key="rls_filters_panel"):
+        with st.expander("Filtros", expanded=True):
+            c1, c2 = st.columns(2, gap="medium")
+            categoria = c1.multiselect("Categoría", sorted([v for v in contacts["Categoria"].unique() if safe_text(v)]), placeholder="Elige o escribe")
+            comision = c2.multiselect("Comisión", sorted([v for v in contacts["Comisión"].unique() if safe_text(v)]), placeholder="Elige o escribe")
+            c3, c4 = st.columns(2, gap="medium")
+            perfil = c3.multiselect("Perfil", sorted([v for v in contacts["Perfil"].unique() if safe_text(v)]), placeholder="Elige o escribe")
+            texto = c4.text_input("Buscar", placeholder="Persona, entidad, email...")
 
     filtered = contacts.copy()
     if categoria:
@@ -3284,9 +3969,27 @@ def render_contacts(contacts: pd.DataFrame, assignments: pd.DataFrame, data: pd.
         filtered = filtered[haystack.str.contains(texto.lower(), regex=False)]
 
     if not assignments.empty:
-        assigned_meta = assignments.merge(data[["id_accion", "Título", "Ámbito"]], on="id_accion", how="left")
+        # Vincula las asignaciones con la matriz y muestra el número y título
+        # de cada acción asociada a la persona de la Red Local de Salud.
+        action_columns = ["id_accion", "Título"]
+        assigned_meta = assignments.merge(
+            data[action_columns].drop_duplicates(subset=["id_accion"]),
+            on="id_accion",
+            how="left",
+        )
+        assigned_meta["accion_label"] = assigned_meta.apply(
+            lambda row: (
+                f"{int(row['id_accion']):03d} - {safe_text(row['Título'])}"
+                if pd.notna(row.get("id_accion")) and safe_text(row.get("Título"))
+                else f"{int(row['id_accion']):03d} - Acción sin título"
+                if pd.notna(row.get("id_accion"))
+                else ""
+            ),
+            axis=1,
+        )
+        assigned_meta = assigned_meta.drop_duplicates(subset=["contacto_id", "id_accion"])
         assigned_text = assigned_meta.groupby("contacto_id").agg(
-            acciones_asignadas=("Título", lambda values: "; ".join([safe_text(v) for v in values if safe_text(v)])),
+            acciones_asignadas=("accion_label", lambda values: "\n".join([safe_text(v) for v in values if safe_text(v)])),
             num_acciones=("id_accion", "nunique"),
         ).reset_index()
         filtered = filtered.merge(assigned_text, on="contacto_id", how="left")
@@ -3301,13 +4004,15 @@ def render_contacts(contacts: pd.DataFrame, assignments: pd.DataFrame, data: pd.
     editable_cols = ["contacto_id", *CONTACT_COLUMNS, "num_acciones", "acciones_asignadas"]
     edited = st.data_editor(
         filtered[editable_cols],
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
         disabled=["contacto_id", "num_acciones", "acciones_asignadas"],
         key="contacts_editor",
         column_config={
             "contacto_id": st.column_config.NumberColumn("ID", width="small"),
-            "acciones_asignadas": st.column_config.TextColumn("Acciones asignadas", width="large"),
+            "acciones_asignadas": st.column_config.TextColumn(
+                "Acciones asignadas", width="large", help="Número y título de cada acción asignada a esta persona."
+            ),
             "num_acciones": st.column_config.NumberColumn("Nº acciones", width="small"),
         },
     )
@@ -3355,7 +4060,7 @@ def render_evolution(df: pd.DataFrame, all_data: pd.DataFrame, history: pd.DataF
         st.info("Todavía no hay modificaciones registradas. Cada vez que guardes una ficha de evaluación se añadirá una línea aquí.")
         return
 
-    meta_columns = ["id_accion", "Ámbito", "Título", "Tipo", "Estado"]
+    meta_columns = ["id_accion", "Ámbito", "Título", "Tipo"]
     history_meta = history.merge(all_data[meta_columns], on="id_accion", how="left")
     history_meta = history_meta[history_meta["id_accion"].isin(set(df["id_accion"].astype(int)))].copy()
     if history_meta.empty:
@@ -3383,6 +4088,7 @@ def render_evolution(df: pd.DataFrame, all_data: pd.DataFrame, history: pd.DataF
         return text_value
 
     tracked_fields = [
+        ("estado_actual", "Estado actual"),
         ("estado_evaluacion", "Estado de evaluación"),
         ("cumplimiento_indicadores", "Cumplimiento de indicadores"),
         ("valoracion_tecnica", "Valoración técnica"),
@@ -3476,7 +4182,7 @@ def render_evolution(df: pd.DataFrame, all_data: pd.DataFrame, history: pd.DataF
     st.metric("Modificaciones registradas", len(filtered_changes))
     st.dataframe(
         filtered_changes[["Quién", "Actividad", "Fecha", "Qué ha modificado", "Detalle del cambio"]],
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
         column_config={
             "Actividad": st.column_config.TextColumn("Qué actividad", width="large"),
@@ -3524,161 +4230,256 @@ def render_questionnaire_link_card(title: str, url: str, description: str = "") 
             label_visibility="collapsed",
         )
 
-def render_action_detail(df: pd.DataFrame, all_data: pd.DataFrame, user_name: str, engine: Engine, selected_action_id: int | None = None) -> None:
+def _auto_save_activity(engine: Engine, action_id: int, user_name: str) -> None:
+    """Guarda los valores confirmados de la ficha sin esperar a un botón."""
+    prefix = f"act_{action_id}_"
+    fields = {
+        "ambito": "ambito", "tipo": "tipo", "proximo": "medida",
+        "asignado": "preasignacion", "promotor": "agente_promotor",
+        "destinatarias": "personas_destinatarias", "temporalidad": "temporalidad",
+        "descripcion": "descripcion", "indicadores": "indicadores",
+        "recursos": "recursos", "estado": "estado_actual",
+    }
+    snapshot = st.session_state.get(f"activity_snapshot_{action_id}", {}).copy()
+    for widget_name, database_name in fields.items():
+        key = prefix + widget_name
+        if key in st.session_state:
+            value = st.session_state[key]
+            if widget_name == "promotor":
+                value = st.session_state.get(f"promoter_names_{action_id}", {}).get(value, "")
+            if widget_name == "promotor" and value == "" and st.session_state.get(key) is None:
+                value = snapshot.get(database_name, "")
+            snapshot[database_name] = value
+    snapshot["id_accion"] = action_id
+    try:
+        save_action_details(engine, snapshot, user_name)
+        st.session_state[f"activity_snapshot_{action_id}"] = snapshot
+        st.session_state.pop("unsaved_changes", None)
+        st.session_state.pop("failed_autosave", None)
+        st.session_state["last_autosave"] = datetime.now().strftime("%H:%M:%S")
+        promoter = st.session_state.get(prefix + "promotor")
+        if promoter is not None:
+            assignments = get_action_contacts(engine)
+            existing = assignments.loc[assignments["id_accion"] == action_id, "contacto_id"].astype(int).tolist() if not assignments.empty else []
+            if int(promoter) not in existing:
+                save_action_contacts(engine, action_id, existing + [int(promoter)], user_name)
+    except Exception as exc:
+        st.session_state["unsaved_changes"] = True
+        st.session_state["failed_autosave"] = ("activity", action_id)
+        st.session_state["autosave_error"] = str(exc)
+
+
+def _auto_save_evaluation(engine: Engine, action_id: int, user_name: str) -> None:
+    """Actualiza seguimiento e histórico cuando un control confirma un valor nuevo."""
+    prefix = f"eval_{action_id}_"
+    snapshot = st.session_state.get(f"evaluation_snapshot_{action_id}", {}).copy()
+    mapping = {
+        "estado": "estado_evaluacion", "cumplimiento": "cumplimiento_indicadores",
+        "prioridad": "prioridad", "fecha": "fecha_actualizacion",
+        "valoracion": "valoracion_tecnica", "observaciones": "observaciones",
+        "riesgos": "riesgos", "pasos": "proximos_pasos",
+        "link_promotora": "link_promotora", "enviado_promotora": "link_promotora_enviado",
+        "fecha_promotora": "link_promotora_fecha", "link_participante": "link_participante",
+        "enviado_participante": "link_participante_enviado",
+        "fecha_participante": "link_participante_fecha",
+    }
+    for widget_name, database_name in mapping.items():
+        key = prefix + widget_name
+        if key in st.session_state:
+            value = st.session_state[key]
+            if isinstance(value, (date, datetime)):
+                value = value.isoformat()
+            if widget_name.startswith("enviado_"):
+                value = int(bool(value))
+            snapshot[database_name] = value
+    snapshot["id_accion"] = action_id
+    snapshot["avance"] = state_to_legacy_progress(snapshot.get("estado_evaluacion", "Sin evaluar"))
+    snapshot["updated_by"] = user_name
+    # El antiguo campo Medida se conserva internamente, pero sincronizado con Próximos pasos.
+    try:
+        save_evaluation(engine, snapshot)
+        if "proximos_pasos" in snapshot:
+            detail = st.session_state.get(f"activity_snapshot_{action_id}", {}).copy()
+            detail["id_accion"] = action_id
+            detail["medida"] = snapshot["proximos_pasos"]
+            save_action_details(engine, detail, user_name)
+            st.session_state[f"activity_snapshot_{action_id}"] = detail
+        st.session_state[f"evaluation_snapshot_{action_id}"] = snapshot
+        st.session_state.pop("unsaved_changes", None)
+        st.session_state.pop("failed_autosave", None)
+        st.session_state["last_autosave"] = datetime.now().strftime("%H:%M:%S")
+    except Exception as exc:
+        st.session_state["unsaved_changes"] = True
+        st.session_state["failed_autosave"] = ("evaluation", action_id)
+        st.session_state["autosave_error"] = str(exc)
+
+
+def render_action_detail(df: pd.DataFrame, all_data: pd.DataFrame, user_name: str, engine: Engine) -> None:
     if df.empty:
         st.info("No hay acciones para los filtros seleccionados.")
         return
     options = df.apply(lambda row: f"{int(row['id_accion']):03d} - {row['Título']}", axis=1).tolist()
-    st.markdown(
-        """
-        <div class="action-selector-card">
-            <div class="action-selector-eyebrow">Ficha de evaluación</div>
-            <div class="action-selector-title">Selecciona una acción</div>
-            <div class="action-selector-help">Elige la actividad que quieres consultar, actualizar o evaluar.</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-    if selected_action_id is None:
-        selected = st.selectbox(
-            "Selecciona una acción",
-            options,
-            key="action_detail_selector",
-            label_visibility="collapsed",
-        )
-        selected_id = int(selected.split(" - ")[0])
-    else:
-        selected_id = int(selected_action_id)
+    with st.container(key="action_selector_panel"):
+        st.markdown('<div class="action-selector-eyebrow">Ficha de actividad</div>', unsafe_allow_html=True)
+        st.markdown('<div class="action-selector-title">Selecciona una acción</div>', unsafe_allow_html=True)
+        selected = st.selectbox("Actividad", options, key="action_detail_selector", label_visibility="collapsed")
+    selected_id = int(selected.split(" - ")[0])
     selected_rows = all_data[all_data["id_accion"] == selected_id]
     if selected_rows.empty:
-        st.warning("La acción seleccionada no está disponible para este perfil.")
+        st.warning("La actividad no está disponible para este perfil.")
         return
     row = selected_rows.iloc[0]
+    contacts = get_contacts(engine)
+    promoter_ids = contacts["contacto_id"].astype(int).tolist() if not contacts.empty else []
+    # Los resultados solo muestran persona y entidad; no la ficha completa del contacto.
+    # La búsqueda utiliza exclusivamente Categoria, Entidad y Persona.
+    promoter_labels = {}
+    promoter_names = {}
+    promoter_search_text = {}
+    def normalize_promoter_search(value: Any) -> str:
+        value = unicodedata.normalize("NFKD", safe_text(value).casefold())
+        return "".join(char for char in value if not unicodedata.combining(char))
 
-    st.subheader(row["Título"])
-    meta1, meta2, meta3 = st.columns(3)
-    meta1.write(f"**Ámbito:** {row['Ámbito']}")
-    meta2.write(f"**Tipo:** {row['Tipo']}")
-    meta3.write(f"**Estado original:** {row['Estado']}")
-    personas_asignadas = safe_text(row.get("personas_red_asignadas"))
-    if personas_asignadas:
-        st.info(f"Personas de la Red Local asignadas: {personas_asignadas}")
-
-    with st.expander("Información de la acción", expanded=True):
-        st.write(f"**Medida:** {row.get('Medida', '')}")
-        st.write(f"**Agente promotor:** {row.get('Agente promotor', '')}")
-        st.write(f"**Personas destinatarias:** {row.get('Personas destinatarias', '')}")
-        st.write(f"**Temporalidad:** {row.get('Temporalidad', '')}")
-        st.write("**Descripción:**")
-        st.write(row.get("Descripción", ""))
-        st.write("**Indicadores previstos en la matriz:**")
-        indicadores_matriz = safe_text(row.get("Indicadores", ""))
-        st.info(indicadores_matriz or "Esta acción no tiene indicadores definidos en la matriz.")
-        st.write("**Recursos:**")
-        st.write(row.get("Recursos", ""))
-
-    current_estado = safe_text(row.get("estado_evaluacion")) or "Sin evaluar"
-    current_cumplimiento = safe_text(row.get("cumplimiento_indicadores")) or "Sin evaluar"
-    current_priority = safe_text(row.get("prioridad")) or "Media"
-
-    with st.form("evaluation_form"):
-        st.markdown("### Evaluación")
-        estado_evaluacion = st.selectbox("Estado de evaluación", STATUS_OPTIONS, index=STATUS_OPTIONS.index(current_estado) if current_estado in STATUS_OPTIONS else 0)
-        st.markdown("#### Cumplimiento de indicadores")
-        st.caption("Indicadores definidos en la matriz")
-        st.info(indicadores_matriz or "Sin indicadores definidos en la matriz.")
-        cumplimiento = st.selectbox("Valoración del cumplimiento", INDICATOR_OPTIONS, index=INDICATOR_OPTIONS.index(current_cumplimiento) if current_cumplimiento in INDICATOR_OPTIONS else 0)
-
-        prioridad = st.selectbox("Prioridad", PRIORITY_OPTIONS, index=PRIORITY_OPTIONS.index(current_priority) if current_priority in PRIORITY_OPTIONS else 1)
-        responsable = st.text_input("Responsable de seguimiento", value=safe_text(row.get("responsable_seguimiento")))
-        fecha_value = safe_text(row.get("fecha_actualizacion"))
-        try:
-            parsed_date = datetime.fromisoformat(fecha_value).date() if fecha_value else date.today()
-        except ValueError:
-            parsed_date = date.today()
-        fecha_actualizacion = st.date_input("Fecha de actualización", value=parsed_date)
-        valoracion = st.text_area("Valoración técnica", value=safe_text(row.get("valoracion_tecnica")), height=100)
-        observaciones = st.text_area("Observaciones", value=safe_text(row.get("observaciones")), height=100)
-        riesgos = st.text_area("Riesgos / bloqueos", value=safe_text(row.get("riesgos")), height=80)
-        proximos_pasos = st.text_area("Próximos pasos", value=safe_text(row.get("proximos_pasos")), height=80)
-
-        st.markdown("### Links de evaluación")
-        st.caption("La aplicación genera enlaces propios de cuestionario. Usa los botones para abrirlos y el desplegable para copiar el enlace cuando tengas que enviarlo.")
-        generated_promotora = build_questionnaire_link(selected_id, "promotora")
-        generated_participante = build_questionnaire_link(selected_id, "participante")
-        current_link_promotora = safe_text(row.get("link_promotora")) or generated_promotora
-        current_link_participante = safe_text(row.get("link_participante")) or generated_participante
-
-        l1, l2 = st.columns(2)
-        with l1:
-            render_questionnaire_link_card(
-                "Persona Promotora",
-                current_link_promotora,
-                "Formulario para la entidad o persona que promueve o coordina la actividad.",
+    for _, contact in contacts.iterrows():
+        cid = int(contact["contacto_id"])
+        persona = safe_text(contact.get("Persona"))
+        entidad = safe_text(contact.get("Entidad"))
+        categoria = safe_text(contact.get("Categoria"))
+        promoter_labels[cid] = " — ".join(part for part in (persona, entidad) if part) or (categoria or f"Contacto {cid}")
+        promoter_names[cid] = persona or entidad
+        promoter_search_text[cid] = normalize_promoter_search(" ".join((categoria, entidad, persona)))
+    current_promoter = safe_text(row.get("Agente promotor"))
+    selected_promoter_id = next((cid for cid in promoter_ids if promoter_names[cid] == current_promoter), None)
+    st.session_state[f"promoter_names_{selected_id}"] = promoter_names
+    current_status = safe_text(row.get("estado_actual")) or "No iniciada"
+    if current_status not in ACTION_STATUS_OPTIONS:
+        current_status = "No iniciada"
+    current_steps = safe_text(row.get("proximos_pasos")) or safe_text(row.get("Medida"))
+    initial = {
+        "ambito": safe_text(row.get("Ámbito")), "tipo": safe_text(row.get("Tipo")),
+        "medida": current_steps, "preasignacion": safe_text(row.get("Preasignación")),
+        "agente_promotor": current_promoter, "personas_destinatarias": safe_text(row.get("Personas destinatarias")),
+        "temporalidad": safe_text(row.get("Temporalidad")), "descripcion": safe_text(row.get("Descripción")),
+        "indicadores": safe_text(row.get("Indicadores")), "recursos": safe_text(row.get("Recursos")),
+        "estado_actual": current_status,
+    }
+    st.session_state.setdefault(f"activity_snapshot_{selected_id}", initial)
+    callback = lambda: _auto_save_activity(engine, selected_id, user_name)
+    def key(name): return f"act_{selected_id}_{name}"
+    def init(name, value):
+        st.session_state.setdefault(key(name), value)
+        return key(name)
+    st.subheader(safe_text(row.get("Título")))
+    st.caption("Guardado automático al confirmar cada campo. El Estado original se mantiene en los datos, pero no se muestra.")
+    if st.session_state.get("autosave_error"):
+        st.error("No se pudo guardar el último cambio: " + st.session_state.pop("autosave_error"))
+    elif st.session_state.get("last_autosave"):
+        st.caption("Último guardado automático: " + st.session_state["last_autosave"])
+    st.markdown("### Datos de la actividad")
+    with st.container(border=True, key="activity_fields_compact"):
+        scope_options = sorted(set(safe_text(v) for v in all_data["Ámbito"] if safe_text(v)) | {initial["ambito"]})
+        type_options = sorted(set(safe_text(v) for v in all_data["Tipo"] if safe_text(v)) | {initial["tipo"]})
+        # Campos cortos en dos columnas; las etiquetas quedan justo encima de sus controles.
+        short_left, short_right = st.columns(2, gap="small")
+        with short_left:
+            st.selectbox("Ámbito", scope_options, key=init("ambito", initial["ambito"]), on_change=callback)
+            st.selectbox("Estado actual", ACTION_STATUS_OPTIONS, key=init("estado", current_status), on_change=callback)
+            st.text_input("Asignado a", key=init("asignado", initial["preasignacion"]), on_change=callback)
+            st.text_input("Temporalidad", key=init("temporalidad", initial["temporalidad"]), on_change=callback)
+        with short_right:
+            st.selectbox("Tipo", type_options, key=init("tipo", initial["tipo"]), on_change=callback)
+            st.text_input(
+                "Buscar agente promotor",
+                key=f"promoter_filter_{selected_id}",
+                placeholder="Categoría, entidad o persona...",
+                help="Busca por cualquiera de estos tres campos de la Red Local de Salud.",
             )
-            link_promotora = st.text_input(
-                "Enlace guardado - Persona Promotora",
-                value=current_link_promotora,
-                help="Puedes sustituirlo por un enlace externo si alguna acción usa otro formulario.",
+            search_term = normalize_promoter_search(st.session_state.get(f"promoter_filter_{selected_id}", ""))
+            matching_promoters = [cid for cid in promoter_ids if not search_term or search_term in promoter_search_text[cid]]
+            selected_widget_promoter = st.session_state.get(key("promotor"), selected_promoter_id)
+            # Mantener el contacto seleccionado aunque no aparezca en el filtro actual.
+            if selected_widget_promoter is not None and selected_widget_promoter in promoter_ids and selected_widget_promoter not in matching_promoters:
+                matching_promoters.insert(0, selected_widget_promoter)
+            st.selectbox(
+                "Agente promotor",
+                [None] + matching_promoters,
+                key=init("promotor", selected_promoter_id),
+                on_change=callback,
+                format_func=lambda cid: "Sin asignar" if cid is None else promoter_labels.get(cid, "Contacto"),
+                help="Selecciona quién ejecutará la acción. Los resultados muestran solo persona y entidad.",
             )
-            link_promotora_enviado = st.checkbox("Enviado a Persona Promotora", value=bool(row.get("link_promotora_enviado") or False))
-            promotora_fecha_value = safe_text(row.get("link_promotora_fecha"))
-            try:
-                promotora_date = datetime.fromisoformat(promotora_fecha_value).date() if promotora_fecha_value else date.today()
-            except ValueError:
-                promotora_date = date.today()
-            link_promotora_fecha = st.date_input("Fecha de envío a Persona Promotora", value=promotora_date)
-        with l2:
-            render_questionnaire_link_card(
-                "Persona participante",
-                current_link_participante,
-                "Formulario para las personas que han participado o se han apuntado a la actividad.",
-            )
-            link_participante = st.text_input(
-                "Enlace guardado - Persona participante",
-                value=current_link_participante,
-                help="Puedes sustituirlo por un enlace externo si alguna acción usa otro formulario.",
-            )
-            link_participante_enviado = st.checkbox("Enviado a Persona participante", value=bool(row.get("link_participante_enviado") or False))
-            participante_fecha_value = safe_text(row.get("link_participante_fecha"))
-            try:
-                participante_date = datetime.fromisoformat(participante_fecha_value).date() if participante_fecha_value else date.today()
-            except ValueError:
-                participante_date = date.today()
-            link_participante_fecha = st.date_input("Fecha de envío a Persona participante", value=participante_date)
-
-        submitted = st.form_submit_button("Guardar evaluación")
-
-    if submitted:
-        if not user_name:
-            st.error("Antes de guardar, escribe tu nombre en la barra lateral.")
-            return
-        save_evaluation(engine, {
-            "id_accion": selected_id,
-            "avance": state_to_legacy_progress(estado_evaluacion),
-            "estado_evaluacion": estado_evaluacion,
-            "cumplimiento_indicadores": cumplimiento,
-            "valoracion_tecnica": valoracion,
-            "observaciones": observaciones,
-            "responsable_seguimiento": responsable,
-            "fecha_actualizacion": fecha_actualizacion.isoformat(),
-            "evidencias": "",
-            "riesgos": riesgos,
-            "proximos_pasos": proximos_pasos,
-            "prioridad": prioridad,
-            "link_promotora": link_promotora,
-            "link_promotora_enviado": int(link_promotora_enviado),
-            "link_promotora_fecha": link_promotora_fecha.isoformat() if link_promotora_enviado else "",
-            "link_participante": link_participante,
-            "link_participante_enviado": int(link_participante_enviado),
-            "link_participante_fecha": link_participante_fecha.isoformat() if link_participante_enviado else "",
-            "updated_by": user_name,
-        })
-        st.success("Evaluación guardada y añadida al histórico.")
+            if search_term and not any(search_term in promoter_search_text[cid] for cid in promoter_ids):
+                st.caption("No hay contactos que coincidan con la búsqueda.")
+            st.text_input("Personas destinatarias", key=init("destinatarias", initial["personas_destinatarias"]), on_change=callback)
+        st.text_area("Próximo paso", key=init("proximo", current_steps), on_change=callback, height=90)
+        st.text_area("Descripción", key=init("descripcion", initial["descripcion"]), on_change=callback, height=105)
+        long_left, long_right = st.columns(2, gap="small")
+        with long_left:
+            st.text_area("Indicadores previstos", key=init("indicadores", initial["indicadores"]), on_change=callback, height=105)
+        with long_right:
+            st.text_area("Recursos", key=init("recursos", initial["recursos"]), on_change=callback, height=105)
+    if st.button("Guardar ahora los datos de la actividad", key=f"force_save_act_{selected_id}"):
+        _auto_save_activity(engine, selected_id, user_name)
         st.rerun()
 
+    st.markdown("### Seguimiento de la acción y evaluación")
+    eval_initial = {
+        "estado_evaluacion": safe_text(row.get("estado_evaluacion")) or "Sin evaluar",
+        "estado_actual": current_status, "cumplimiento_indicadores": safe_text(row.get("cumplimiento_indicadores")) or "Sin evaluar",
+        "valoracion_tecnica": safe_text(row.get("valoracion_tecnica")), "observaciones": safe_text(row.get("observaciones")),
+        "responsable_seguimiento": safe_text(row.get("responsable_seguimiento")),
+        "fecha_actualizacion": safe_text(row.get("fecha_actualizacion")) or date.today().isoformat(),
+        "evidencias": safe_text(row.get("evidencias")), "riesgos": safe_text(row.get("riesgos")),
+        "proximos_pasos": safe_text(row.get("proximos_pasos")) or current_steps,
+        "prioridad": safe_text(row.get("prioridad")) or "Media",
+        "link_promotora": safe_text(row.get("link_promotora")) or build_questionnaire_link(selected_id, "promotora"),
+        "link_promotora_enviado": int(bool(row.get("link_promotora_enviado") or False)),
+        "link_promotora_fecha": safe_text(row.get("link_promotora_fecha")),
+        "link_participante": safe_text(row.get("link_participante")) or build_questionnaire_link(selected_id, "participante"),
+        "link_participante_enviado": int(bool(row.get("link_participante_enviado") or False)),
+        "link_participante_fecha": safe_text(row.get("link_participante_fecha")),
+    }
+    st.session_state.setdefault(f"evaluation_snapshot_{selected_id}", eval_initial)
+    prefix = f"eval_{selected_id}_"
+    def ek(name, value):
+        k = prefix + name
+        st.session_state.setdefault(k, value)
+        return k
+    ec = lambda: _auto_save_evaluation(engine, selected_id, user_name)
+    with st.container(key="tracking_evaluation_panel"):
+        ev_left, ev_right = st.columns(2, gap="small")
+        with ev_left:
+            st.selectbox("Estado de evaluación", STATUS_OPTIONS, key=ek("estado", eval_initial["estado_evaluacion"]), on_change=ec)
+            st.selectbox("Prioridad", PRIORITY_OPTIONS, key=ek("prioridad", eval_initial["prioridad"]), on_change=ec)
+        with ev_right:
+            st.selectbox("Valoración del cumplimiento", INDICATOR_OPTIONS, key=ek("cumplimiento", eval_initial["cumplimiento_indicadores"]), on_change=ec)
+            st.date_input("Fecha de actualización", key=ek("fecha", parse_iso_date(eval_initial["fecha_actualizacion"]) or date.today()), on_change=ec)
+        st.info("Indicadores previstos: " + (safe_text(row.get("Indicadores")) or "Sin indicadores definidos."))
+        notes_left, notes_right = st.columns(2, gap="small")
+        with notes_left:
+            st.text_area("Valoración técnica", key=ek("valoracion", eval_initial["valoracion_tecnica"]), on_change=ec, height=105)
+            st.text_area("Riesgos / bloqueos", key=ek("riesgos", eval_initial["riesgos"]), on_change=ec, height=105)
+        with notes_right:
+            st.text_area("Observaciones", key=ek("observaciones", eval_initial["observaciones"]), on_change=ec, height=105)
+            st.text_area("Próximos pasos", key=ek("pasos", eval_initial["proximos_pasos"]), on_change=ec, height=105)
+        st.markdown("### Links de evaluación")
+        l1, l2 = st.columns(2)
+        with l1:
+            render_questionnaire_link_card("Persona Promotora", eval_initial["link_promotora"])
+            st.text_input("Enlace guardado - Persona Promotora", key=ek("link_promotora", eval_initial["link_promotora"]), on_change=ec)
+            st.checkbox("Enviado a Persona Promotora", key=ek("enviado_promotora", bool(eval_initial["link_promotora_enviado"])), on_change=ec)
+            st.date_input("Fecha de envío a Persona Promotora", key=ek("fecha_promotora", parse_iso_date(eval_initial["link_promotora_fecha"]) or date.today()), on_change=ec)
+        with l2:
+            render_questionnaire_link_card("Persona participante", eval_initial["link_participante"])
+            st.text_input("Enlace guardado - Persona participante", key=ek("link_participante", eval_initial["link_participante"]), on_change=ec)
+            st.checkbox("Enviado a Persona participante", key=ek("enviado_participante", bool(eval_initial["link_participante_enviado"])), on_change=ec)
+            st.date_input("Fecha de envío a Persona participante", key=ek("fecha_participante", parse_iso_date(eval_initial["link_participante_fecha"]) or date.today()), on_change=ec)
+        if st.button("Guardar ahora seguimiento y evaluación", key=f"force_save_eval_{selected_id}"):
+            _auto_save_evaluation(engine, selected_id, user_name)
+            st.rerun()
+
     st.markdown("### Repositorio documental de la actividad")
-    st.caption("Sube imágenes, actas, documentos o evidencias vinculadas a esta acción. Los archivos se guardan en la base de datos de la aplicación.")
+    st.caption("Sube imágenes, actas, documentos o evidencias vinculadas a esta acción.")
     uploaded_docs = st.file_uploader(
         "Añadir imágenes o documentos",
         type=["pdf", "doc", "docx", "xls", "xlsx", "png", "jpg", "jpeg", "webp", "txt"],
@@ -3688,7 +4489,7 @@ def render_action_detail(df: pd.DataFrame, all_data: pd.DataFrame, user_name: st
     doc_notes = st.text_input("Nota para los archivos", key=f"activity_docs_notes_{selected_id}")
     if st.button("Guardar documentos", key=f"save_activity_docs_{selected_id}"):
         if not user_name:
-            st.error("Antes de subir documentos, escribe tu nombre en la barra lateral.")
+            st.error("Antes de subir documentos, entra con un perfil identificado.")
         elif not uploaded_docs:
             st.error("Selecciona al menos un archivo.")
         else:
@@ -3715,20 +4516,16 @@ def render_action_detail(df: pd.DataFrame, all_data: pd.DataFrame, user_name: st
                     data=raw,
                     file_name=safe_text(doc.get("filename")) or "documento",
                     mime=safe_text(doc.get("mime_type")) or "application/octet-stream",
-                    key=f"download_doc_{int(doc['document_id'])}",
+                    key=f"download_doc_{int(doc.get('document_id'))}",
                 )
                 with c3:
-                    if st.button("Eliminar", key=f"delete_doc_{int(doc['document_id'])}"):
-                        delete_activity_document(engine, int(doc["document_id"]))
-                        st.success("Documento eliminado.")
+                    if st.button("Eliminar", key=f"delete_doc_{int(doc.get('document_id'))}"):
+                        delete_activity_document(engine, int(doc.get("document_id")))
                         st.rerun()
 
-
-    if st.session_state.get("role") == "admin":
-        render_questionnaire_results(engine, selected_id)
+    render_questionnaire_results(engine, selected_id)
 
 
-@st.cache_data(ttl=120, show_spinner=False)
 def get_task_email_reminders(_engine: Engine) -> pd.DataFrame:
     engine = _engine
     try:
@@ -3761,7 +4558,7 @@ def render_task_reminder_admin(data: pd.DataFrame, engine: Engine) -> None:
     c3.metric("Avisos ya enviados", len(sent_keys))
 
     if pending:
-        st.dataframe(pd.DataFrame(pending)[["accion_titulo", "proximos_pasos", "responsable_seguimiento", "fecha_vencimiento", "estado"]], use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(pending)[["accion_titulo", "proximos_pasos", "responsable_seguimiento", "fecha_vencimiento", "estado"]], width="stretch", hide_index=True)
     if st.button("Comprobar y enviar avisos pendientes", key="send_overdue_task_reminders_admin"):
         sent, errors = send_overdue_task_reminders(engine, data, force=False)
         if sent:
@@ -3775,7 +4572,7 @@ def render_task_reminder_admin(data: pd.DataFrame, engine: Engine) -> None:
     reminders = get_task_email_reminders(engine)
     if not reminders.empty:
         st.markdown("#### Últimos avisos registrados")
-        st.dataframe(reminders.head(30), use_container_width=True, hide_index=True)
+        st.dataframe(reminders.head(30), width="stretch", hide_index=True)
 
 def render_admin(data: pd.DataFrame, history: pd.DataFrame, engine: Engine) -> None:
     st.subheader("Administración")
@@ -3788,7 +4585,7 @@ def render_admin(data: pd.DataFrame, history: pd.DataFrame, engine: Engine) -> N
     if access_log.empty:
         st.info("Todavía no hay accesos registrados.")
     else:
-        st.dataframe(clean_interface_dataframe(access_log[["perfil", "role", "scope", "logged_at"]].head(50)), use_container_width=True, hide_index=True)
+        st.dataframe(clean_interface_dataframe(access_log[["perfil", "role", "scope", "logged_at"]].head(50)), width="stretch", hide_index=True)
     render_task_reminder_admin(data, engine)
     render_questionnaire_results(engine)
     st.info("Para uso compartido real, configura DATABASE_URL con Supabase/PostgreSQL en los Secrets de Streamlit Cloud. Las contraseñas de perfiles pueden cambiarse desde Secrets.")
@@ -3805,22 +4602,57 @@ def render_admin(data: pd.DataFrame, history: pd.DataFrame, engine: Engine) -> N
 
 
 
-def render_navigation(available_pages: list[str]) -> str:
-    """Navegación rápida.
+def _navigation_changed() -> None:
+    """Impide navegar si un cambio confirmado no pudo guardarse."""
+    previous = st.session_state.get("last_safe_page")
+    requested = st.session_state.get("main_navigation")
+    if previous and requested != previous and st.session_state.get("unsaved_changes"):
+        st.session_state["pending_page"] = requested
+        st.session_state["main_navigation"] = previous
+    else:
+        st.session_state["last_safe_page"] = requested
+        st.session_state.pop("pending_page", None)
 
-    Se usa radio horizontal en lugar de st.tabs porque st.tabs ejecuta el contenido
-    de todas las pestañas en cada interacción. Esta navegación solo calcula la
-    página activa, por lo que reduce consultas a Supabase y acelera la app.
-    """
-    st.markdown("""
-    <div class="nav-helper">Selecciona el apartado de trabajo</div>
-    """, unsafe_allow_html=True)
+
+def render_navigation(available_pages: list[str]) -> str:
+    """Navegación con protección frente a errores de autoguardado."""
+    st.markdown('<div class="nav-helper">Selecciona el apartado de trabajo</div>', unsafe_allow_html=True)
+    pending = st.session_state.get("pending_page")
+    if pending:
+        st.warning(f"Hay cambios pendientes de guardar. ¿Quieres guardarlos antes de ir a «{pending}»?")
+        col1, col2 = st.columns(2)
+        with col1:
+            if st.button("Guardar y cambiar", key="nav_save_pending", type="primary"):
+                failed = st.session_state.get("failed_autosave")
+                if failed:
+                    kind, action_id = failed
+                    if kind == "activity":
+                        _auto_save_activity(get_engine(), action_id, safe_text(st.session_state.get("user_name")))
+                    else:
+                        _auto_save_evaluation(get_engine(), action_id, safe_text(st.session_state.get("user_name")))
+                if not st.session_state.get("unsaved_changes"):
+                    st.session_state["main_navigation"] = pending
+                    st.session_state["last_safe_page"] = pending
+                    st.session_state.pop("pending_page", None)
+                    st.rerun()
+                else:
+                    st.error("No se han podido guardar los cambios. La navegación permanece bloqueada.")
+        with col2:
+            if st.button("Salir sin guardar", key="nav_discard_pending"):
+                st.session_state.pop("unsaved_changes", None)
+                st.session_state.pop("failed_autosave", None)
+                st.session_state["main_navigation"] = pending
+                st.session_state["last_safe_page"] = pending
+                st.session_state.pop("pending_page", None)
+                st.rerun()
+    elif st.session_state.get("unsaved_changes"):
+        st.warning("El último cambio no se ha podido guardar. Revisa el aviso antes de salir de este apartado.")
+    if st.session_state.get("main_navigation") not in available_pages:
+        st.session_state["main_navigation"] = available_pages[0]
+        st.session_state["last_safe_page"] = available_pages[0]
     return st.radio(
-        "Apartado",
-        available_pages,
-        horizontal=True,
-        label_visibility="collapsed",
-        key="main_navigation",
+        "Apartado", available_pages, horizontal=True,
+        label_visibility="collapsed", key="main_navigation", on_change=_navigation_changed,
     )
 
 
@@ -3832,6 +4664,118 @@ def load_contacts_and_assignments(_engine: Engine) -> tuple[pd.DataFrame, pd.Dat
     assignments = clean_interface_dataframe(get_action_contacts(engine))
     return contacts, assignments
 
+
+def madrid_now() -> datetime:
+    return datetime.now(ZoneInfo("Europe/Madrid"))
+
+
+def help_service_is_open(now: datetime | None = None) -> bool:
+    current = now or madrid_now()
+    return 9 <= current.hour < 17
+
+
+def save_help_request(engine: Engine, payload: dict[str, Any]) -> int | None:
+    data = {
+        "profile_name": safe_text(payload.get("profile_name")),
+        "scope": safe_text(payload.get("scope")),
+        "action_id": payload.get("action_id"),
+        "action_title": safe_text(payload.get("action_title")),
+        "contact_name": safe_text(payload.get("contact_name")),
+        "contact_email": safe_text(payload.get("contact_email")),
+        "contact_phone": safe_text(payload.get("contact_phone")),
+        "reason": safe_text(payload.get("reason")),
+        "service_open": int(bool(payload.get("service_open"))),
+        "status": "Pendiente",
+        "created_at": madrid_now().isoformat(timespec="seconds"),
+    }
+    fields = list(data.keys())
+    with engine.begin() as conn:
+        result = conn.execute(
+            text(f"""
+                INSERT INTO help_requests ({", ".join(fields)})
+                VALUES ({", ".join([":" + field for field in fields])})
+            """),
+            data,
+        )
+        try:
+            inserted = result.lastrowid
+            return int(inserted) if inserted is not None else None
+        except Exception:
+            return None
+
+
+def send_help_request_email(payload: dict[str, Any]) -> None:
+    recipient = get_secret("HELP_REQUEST_TO", "osasunsarea@erandio.eus").strip() or "osasunsarea@erandio.eus"
+    profile_name = safe_text(payload.get("profile_name")) or "Sin identificar"
+    scope = safe_text(payload.get("scope")) or "Sin ámbito"
+    action_title = safe_text(payload.get("action_title"))
+    action_id = payload.get("action_id")
+    action_label = f"{int(action_id):03d} - {action_title}" if action_id and action_title else (action_title or "No asociada a una actividad")
+    service_label = "Dentro del horario de atención" if payload.get("service_open") else "Fuera del horario de atención"
+    subject = f"Solicitud de ayuda - {profile_name}"
+    body = "\n".join([
+        "Nueva solicitud de ayuda desde Erandio Mugitzen ari da!",
+        "",
+        f"Perfil: {profile_name}",
+        f"Ámbito: {scope}",
+        f"Actividad: {action_label}",
+        f"Nombre: {safe_text(payload.get('contact_name')) or '-'}",
+        f"Email: {safe_text(payload.get('contact_email')) or '-'}",
+        f"Teléfono: {safe_text(payload.get('contact_phone')) or '-'}",
+        f"Horario: {service_label}",
+        "",
+        "Motivo de la petición:",
+        safe_text(payload.get("reason")),
+        "",
+        f"Fecha y hora: {madrid_now().strftime('%d/%m/%Y %H:%M')}",
+    ])
+
+    cfg = get_task_mail_config()
+    if not (cfg["host"] and cfg["user"] and cfg["password"] and cfg["mail_from"]):
+        raise RuntimeError("SMTP no configurado para el envío de avisos de ayuda.")
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = cfg["mail_from"]
+    msg["To"] = recipient
+    msg.set_content(body)
+    if cfg["use_ssl"]:
+        with smtplib.SMTP_SSL(cfg["host"], cfg["port"], timeout=20) as smtp:
+            smtp.login(cfg["user"], cfg["password"])
+            smtp.send_message(msg)
+    else:
+        with smtplib.SMTP(cfg["host"], cfg["port"], timeout=20) as smtp:
+            smtp.ehlo()
+            smtp.starttls()
+            smtp.ehlo()
+            smtp.login(cfg["user"], cfg["password"])
+            smtp.send_message(msg)
+
+
+def render_help(data: pd.DataFrame, engine: Engine) -> None:
+    st.subheader("Ayuda / Atención inmediata")
+    st.caption("Si necesitas ayuda con la aplicación o con el seguimiento del plan, puedes contactar directamente con nosotras.")
+
+    st.markdown(
+        """
+        <div style="background:#ffffff;border:1px solid rgba(28,48,84,0.14);border-left:6px solid #32A4CF;border-radius:14px;padding:1rem 1.15rem;margin:.4rem 0 1rem 0;box-shadow:0 2px 10px rgba(28,48,84,.05);">
+            <div style="font-size:1.02rem;font-weight:750;color:#1C3054;margin-bottom:.8rem;">Contacto directo</div>
+            <div style="font-size:1rem;color:#1C3054;margin:.5rem 0;">✉️&nbsp;&nbsp;<a href="mailto:osasunsarea@erandio.eus" style="color:#1C3054!important;text-decoration:none;font-weight:650;">osasunsarea@erandio.eus</a></div>
+            <div style="font-size:1rem;color:#1C3054;margin:.5rem 0;">📱&nbsp;&nbsp;<a href="tel:+34669805544" style="color:#1C3054!important;text-decoration:none;font-weight:650;">669 805 544</a></div>
+            <div style="font-size:.95rem;color:#1C3054;margin-top:.9rem;padding-top:.75rem;border-top:1px solid rgba(28,48,84,.12);">
+                <strong>Horario de atención:</strong> lunes a viernes, de 09:00 a 17:00.
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    whatsapp_text = "Hola, necesito ayuda con la aplicación Erandio Mugitzen ari da!."
+    whatsapp_url = "https://wa.me/34669805544?text=" + whatsapp_text.replace(" ", "%20").replace("!", "%21")
+    st.markdown(
+        f'<a href="{whatsapp_url}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:.72rem 1.1rem;border-radius:.65rem;background:#1C3054;color:#fff!important;font-weight:700;text-decoration:none;box-shadow:0 2px 8px rgba(28,48,84,.12);">💬 Iniciar chat por WhatsApp</a>',
+        unsafe_allow_html=True,
+    )
+    st.caption("El botón abre una conversación de WhatsApp directamente con el servicio de atención.")
 
 def render_footer() -> None:
     st.markdown(
@@ -3849,6 +4793,15 @@ def main() -> None:
     page_icon = str(LOGO_PATH) if LOGO_PATH.exists() else None
     st.set_page_config(page_title="Evaluación y seguimiento", page_icon=page_icon, layout="wide")
     apply_brand_theme()
+    st.markdown(
+        """
+        <style>
+        [data-testid="stSidebar"] {display: none !important;}
+        [data-testid="stSidebarCollapsedControl"] {display: none !important;}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
     st.markdown("""
     <style>
     .nav-helper {
@@ -3890,16 +4843,26 @@ def main() -> None:
         return
     init_db(engine)
 
-    render_sidebar_logo()
-    user_name = sidebar_user()
     render_internal_header()
+    user_name = render_session_bar()
 
     matrix = load_default_matrix()
     evaluations = clean_interface_dataframe(get_evaluations(engine))
     data = merge_matrix_evaluations(matrix, evaluations)
+    action_details = get_action_details(engine)
+    data = apply_action_details(data, action_details)
     data = clean_interface_dataframe(data)
     data["avance"] = data.get("avance", pd.Series([0] * len(data))).fillna(0).astype(int)
     data["estado_evaluacion"] = data["estado_evaluacion"].fillna("Sin evaluar")
+    if "estado_actual" not in data.columns:
+        data["estado_actual"] = ""
+    # Estado original permanece exactamente como viene de la matriz.
+    # Estado actual es independiente y, si aún no se ha registrado, comienza en "No iniciada".
+    data["estado_actual"] = data["estado_actual"].fillna("").apply(safe_text)
+    data["estado_actual"] = data["estado_actual"].where(
+        data["estado_actual"].isin(ACTION_STATUS_OPTIONS),
+        "No iniciada",
+    )
     data["cumplimiento_indicadores"] = data["cumplimiento_indicadores"].fillna("Sin evaluar")
     data["prioridad"] = data["prioridad"].fillna("Media")
     for optional_col, default_value in {
@@ -3910,30 +4873,41 @@ def main() -> None:
             data[optional_col] = default_value
         data[optional_col] = data[optional_col].fillna(default_value)
 
+    data = apply_profile_scope(data)
+
     current_profile = st.session_state.get("profile_name", "")
     current_role = st.session_state.get("role", "")
     eje_profiles = {"Alimentación", "Deporte", "Educación", "Ocio y tiempo libre", "Bienestar emocional"}
 
     # Los recordatorios automáticos de tareas solo se comprueban en perfiles con acceso a tareas/calendario
     # o en administración. Los perfiles de eje tienen una navegación simplificada.
-    if current_role == "admin" or current_profile in {"Dirección", "Evaluación"}:
+    if current_role == "admin" or current_profile == "Dirección":
         maybe_send_overdue_task_reminders(engine, data)
 
     filtered = filter_dataframe(data)
 
     if current_role == "admin":
-        # Administración: únicamente las tres vistas solicitadas.
-        available_pages = ["Panel general", "Matriz", "Red Local de Salud"]
+        available_pages = [
+            "Panel general", "Matriz", "Ficha de actividad", "Nuevos Retos",
+            "Calendario", "Red Local de Salud", "Evolución", "Administración",
+        ]
+    elif current_profile == "Dirección":
+        available_pages = [
+            "Panel general", "Matriz", "Ficha de actividad", "Tareas",
+            "Calendario", "Red Local de Salud",
+        ]
     elif current_profile in eje_profiles:
-        # Perfiles de ámbito: sin Nuevos Retos ni pestaña independiente de ficha.
-        available_pages = ["Panel general", "Matriz", "Red Local de Salud"]
+        available_pages = [
+            "Panel general", "Ficha de actividad", "Red Local de Salud",
+        ]
     else:
-        available_pages = ["Panel general", "Matriz", "Ficha de evaluación", "Nuevos Retos", "Tareas", "Calendario", "Red Local de Salud"]
+        available_pages = ["Panel general", "Matriz", "Ficha de actividad", "Red Local de Salud"]
 
     selected_page = render_navigation(available_pages)
 
     if selected_page == "Panel general":
-        render_dashboard(filtered)
+        render_dashboard(filtered, solo_grafico_ambito=current_profile in eje_profiles)
+        render_dashboard_export(data, engine)
 
     elif selected_page == "Matriz":
         with st.spinner("Cargando asignaciones y contactos..."):
@@ -3941,13 +4915,9 @@ def main() -> None:
             data_with_assignments = merge_assignments(data, assignments, contacts)
             data_with_assignments = clean_interface_dataframe(data_with_assignments)
             filtered_with_assignments = data_with_assignments[data_with_assignments["id_accion"].isin(filtered["id_accion"])].copy()
-            if current_role != "admin" and current_profile in eje_profiles:
-                scoped_ids = apply_profile_scope(filtered_with_assignments)["id_accion"].tolist()
-                filtered_with_assignments = filtered_with_assignments[filtered_with_assignments["id_accion"].isin(scoped_ids)].copy()
-                data_with_assignments = data_with_assignments[data_with_assignments["id_accion"].isin(scoped_ids)].copy()
         render_matrix(filtered_with_assignments, data_with_assignments, contacts, assignments, user_name, engine)
 
-    elif selected_page == "Ficha de evaluación":
+    elif selected_page == "Ficha de actividad":
         render_action_detail(filtered, data, user_name, engine)
 
     elif selected_page == "Nuevos Retos":
@@ -3965,6 +4935,7 @@ def main() -> None:
             data_with_assignments = merge_assignments(data, assignments, contacts)
             data_with_assignments = clean_interface_dataframe(data_with_assignments)
         render_contacts(contacts, assignments, data_with_assignments, user_name, engine)
+
 
     elif selected_page == "Evolución" and st.session_state.get("role") == "admin":
         with st.spinner("Cargando registro de evolución..."):
